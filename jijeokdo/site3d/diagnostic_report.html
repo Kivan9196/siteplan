@@ -1,0 +1,2044 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>지적도 및 대지 생성 · 도시 진단</title>
+<style>
+  :root {
+    color-scheme: light;
+    --paper: #f2f5f1;
+    --white: #fff;
+    --ink: #172f2b;
+    --muted: #52665e;
+    --line: #d9e3dc;
+    --light: #f0f6f1;
+    --green: #206751;
+    --orange: #85460e;
+    --orange-bg: #fbefdd;
+    --red: #8c382c;
+    --red-bg: #f9e9e4;
+    --mono: "Cascadia Mono", Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-padding-top: 4.4rem; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 15px/1.65 "Malgun Gothic", system-ui, sans-serif; word-break: keep-all; overflow-wrap: anywhere; }
+  [hidden] { display: none !important; }
+  h1, h2, h3, p, figure, dl { margin: 0; }
+  h1, h2, h3 { line-height: 1.32; letter-spacing: -.045em; }
+  h1 { font-size: clamp(32px, 5vw, 53px); margin-bottom: 11px; }
+  h2 { font-size: clamp(25px, 3vw, 32px); }
+  h3 { font-size: 19px; }
+  a { color: var(--green); }
+  button, input, select { font: inherit; color: inherit; min-height: 41px; min-width: 0; border: 1px solid #bdcec3; border-radius: 7px; padding: 6px 11px; background: var(--white); }
+  button, select, summary { cursor: pointer; }
+  button:hover:not(:disabled), select:hover:not(:disabled) { background: var(--light); border-color: #548872; }
+  button:disabled, select:disabled, input:disabled { opacity: .56; cursor: default; }
+  :focus-visible { outline: 3px solid #197d61; outline-offset: 3px; }
+  .page { width: min(1360px, calc(100% - 50px)); margin-inline: auto; }
+  .hero { background: #163a32; color: #fff; }
+  .hero .page { padding-block: 24px 34px; }
+  .brandline { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 25px; color: #c4e2d6; font-size: 13px; }
+  .brandline b { color: #fff; font: 740 26px/1 system-ui, sans-serif; letter-spacing: -.07em; margin-right: 10px; }
+  .mode { padding: 3px 10px; border: 1px solid #7ca697; border-radius: 5px; }
+  .site-name { font-size: clamp(16px, 2.2vw, 21px); margin-bottom: 6px; }
+  .hero-meta { color: #c4e2d6; font-size: 13px; }
+  nav { position: sticky; top: 0; z-index: 2; background: #fff; border-bottom: 1px solid var(--line); }
+  nav .page { display: flex; gap: 5px 27px; align-items: center; min-height: 50px; flex-wrap: wrap; }
+  nav a { display: block; color: var(--ink); font-weight: 700; text-decoration: none; padding: 9px 0; }
+  nav a:hover { color: var(--green); text-decoration: underline; text-underline-offset: 4px; }
+  main { padding-block: 25px 45px; }
+  section + section { margin-top: 32px; }
+  .section-head { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 6px 18px; margin-bottom: 12px; }
+  .muted { color: var(--muted); }
+  .small { font-size: 13px; }
+  .mono, .value { font-family: var(--mono); font-variant-numeric: tabular-nums; word-break: break-all; }
+  .panel, .metric { background: var(--white); border: 1px solid var(--line); border-radius: 11px; box-shadow: 0 2px 4px #192c2410; }
+  .panel { min-width: 0; }
+  .metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+  .metric { padding: 15px 17px; }
+  .metric dt { color: var(--muted); font-size: 13px; font-weight: 700; }
+  .metric dd { margin: 4px 0 0; }
+  .metric .value { display: block; color: var(--ink); font: 620 29px/1.25 system-ui, sans-serif; }
+  .metric .detail { display: block; margin-top: 4px; color: var(--muted); font-size: 12px; }
+  .notice { margin-top: 13px; padding: 11px 14px; border-left: 4px solid #b97c2d; background: #fbf4e8; color: #65431e; border-radius: 0 7px 7px 0; font-size: 13px; }
+  .controls { display: flex; flex-wrap: wrap; gap: 10px; padding: 14px 16px; align-items: end; }
+  .field { display: grid; gap: 3px; min-width: 0; font-size: 13px; font-weight: 700; }
+  .field-grow { flex: 1 1 190px; }
+  .field-case { flex: 1 1 220px; }
+  .field input, .field select { width: 100%; }
+  .step { display: flex; flex-wrap: wrap; gap: 7px; }
+  .step button { white-space: nowrap; min-width: 55px; }
+  .control-note { padding: 0 16px 9px; }
+  .selected { padding: 13px 16px; border-top: 1px solid var(--line); background: #f9fbf9; }
+  .case-head { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin-bottom: 5px; }
+  .badge { display: inline-block; border-radius: 5px; padding: 2px 8px; min-width: 0; font-size: 12px; font-weight: 700; background: #ecf4ee; color: #245c48; }
+  .badge.high { background: var(--red-bg); color: var(--red); }
+  .badge.warn { background: var(--orange-bg); color: var(--orange); }
+  .badge.neutral { background: #edf0ee; color: #44564c; }
+  .review-grid { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(290px, 1fr); }
+  .map-panel, .evidence { min-width: 0; padding: 16px; }
+  .evidence { border-left: 1px solid var(--line); }
+  .map-head, .pager { display: flex; flex-wrap: wrap; gap: 6px 14px; justify-content: space-between; align-items: center; }
+  .figure-map { margin-top: 10px; overflow: hidden; border-radius: 8px; background: #18332e; }
+  .figure-map svg { display: block; width: 100%; height: auto; }
+  .figure-map svg .map-label { font: 19px "Malgun Gothic", system-ui, sans-serif; fill: #e5f0e9; }
+  .figure-map svg .map-label-strong { font-size: 22px; font-weight: 700; }
+  .figure-map svg .map-small { font: 17px var(--mono); fill: #e5f0e9; }
+  .figure-map svg .cross-threshold { fill: #ffd198; font-weight: 700; }
+  .figure-map svg .cross-distance { font-size: 20px; font-weight: 700; }
+  .figure-map svg .cross-distance-ok { fill: #b0f8df; }
+  .figure-map svg .cross-distance-warn { fill: #ffd198; }
+  .legend { display: flex; flex-wrap: wrap; gap: 3px 13px; margin-top: 8px; color: var(--muted); font-size: 12px; }
+  .legend span { display: inline-flex; gap: 6px; align-items: center; }
+  .swatch { width: 13px; height: 9px; border: 1px solid #395a50; border-radius: 2px; display: inline-block; }
+  .swatch.walk { background: #608d76; }
+  .swatch.bar { background: #f4faef; }
+  .swatch.hit { background: #9aefd2; }
+  .swatch.warn { background: #ffd198; }
+  .swatch.site { background: #618f82; }
+  .swatch.neighbor { background: #7b8e86; }
+  .swatch.original { background: #f2f8e9; }
+  .swatch.proposal { background: #71daf3; }
+  .swatch.conflict { background: #da9c7e; }
+  .swatch.island { background: #bde578; }
+  .swatch.walk-mobility { background: #588a73; }
+  .compact { padding: 12px 16px; }
+  .source-card { margin-top: 12px; }
+  .auto-compare { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 11px; }
+  .auto-compare img { display: block; width: 100%; border-radius: 7px; }
+  .auto-compare figcaption { margin: 4px 0; }
+  #cost table { min-width: 430px; }
+  @media(max-width: 640px) { .auto-compare { grid-template-columns: minmax(0,1fr); } }
+  .download-link { display: inline-block; font-weight: 700; padding: 5px 0; }
+  .side-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 9px; }
+  .side-tabs button[aria-pressed="true"], .map-head button[aria-pressed="true"] { background: var(--green); border-color: var(--green); color: white; }
+  .side-tabs button:hover[aria-pressed="true"], .map-head button:hover[aria-pressed="true"] { background: #174f3d; }
+  .facts { margin: 10px 0 0; }
+  .facts > div { display: grid; grid-template-columns: minmax(88px, .85fr) minmax(0, 1.5fr); gap: 6px 11px; padding: 7px 0; border-bottom: 1px solid var(--line); align-items: start; }
+  .facts dt { color: var(--muted); font-size: 13px; }
+  .facts dd { margin: 0; font-size: 13px; }
+  .trace { margin-top: 12px; padding: 10px 12px; background: var(--light); border-radius: 7px; }
+  .trace.changed { background: var(--orange-bg); color: #65431e; }
+  .trace h4 { margin: 0 0 3px; font-size: 14px; }
+  .empty { margin: 12px 16px 16px; padding: 16px; background: var(--light); color: var(--muted); border-radius: 7px; }
+  .building-grid { display: grid; grid-template-columns: minmax(235px, .7fr) minmax(0, 1.3fr); border-top: 1px solid var(--line); }
+  .building-list { padding: 14px; border-right: 1px solid var(--line); }
+  .building-list ol { margin: 0; padding: 0; list-style: none; }
+  .building-list li + li { margin-top: 5px; }
+  .building-list li button { display: grid; gap: 2px; width: 100%; text-align: left; font-size: 13px; line-height: 1.4; }
+  .building-list li button[aria-current="true"] { background: #e8f3eb; border-color: #4e8c71; box-shadow: inset 3px 0 #287157; }
+  .building-detail .map-panel { padding-top: 13px; }
+  .pager { margin-top: 10px; }
+  .pager button { min-height: 36px; }
+  .docs { padding: 15px 16px; }
+  .docs details { border-top: 1px solid var(--line); padding: 8px 0; }
+  .docs details:first-child { border-top: 0; padding-top: 0; }
+  .docs summary { color: var(--green); font-weight: 700; }
+  .docs ul { margin: 6px 0 10px; padding-left: 22px; }
+  .docs li + li { margin-top: 4px; }
+  .table-scroll { overflow: auto; margin: 8px 0; }
+  table { width: 100%; border-collapse: collapse; text-align: left; font-size: 13px; }
+  th, td { padding: 7px 9px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  thead th { background: var(--light); color: var(--muted); }
+  .omitted { max-height: 25rem; }
+  footer { padding: 17px 0 24px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
+  @media (max-width: 880px) {
+    .review-grid { grid-template-columns: minmax(0, 1fr); }
+    .evidence { border-left: 0; border-top: 1px solid var(--line); }
+  }
+  @media (max-width: 640px) {
+    html { scroll-padding-top: 5.2rem; }
+    .page { width: calc(100% - 24px); }
+    nav .page { gap: 0 16px; min-height: 44px; }
+    nav a { font-size: 13px; }
+    .hero .page { padding-block: 18px 24px; }
+    .brandline { margin-bottom: 16px; }
+    .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
+    .metric { padding: 10px 11px; }
+    .metric .value { font-size: 23px; }
+    .controls, .map-panel, .evidence, .selected, .docs { padding-inline: 11px; }
+    .control-note { padding-inline: 11px; }
+    .building-grid { grid-template-columns: minmax(0, 1fr); }
+    .building-list { border-right: 0; border-bottom: 1px solid var(--line); }
+    .building-list ol { max-height: 13rem; overflow: auto; padding: 3px; }
+    th, td { padding-inline: 5px; }
+  }
+  @media print {
+    nav, .controls, .step, .side-tabs, .pager, .building-list { display: none; }
+    .page { width: 100%; }
+    .hero { color: var(--ink); background: white; }
+    .brandline, .brandline b, .hero-meta { color: var(--ink); }
+    .panel, .metric { box-shadow: none; }
+    .building-grid { display: block; }
+    .figure-map, .notice { print-color-adjust: exact; }
+  }
+</style>
+</head>
+<body>
+<header class="hero">
+  <div class="page">
+    <div class="brandline"><span>지적도 및 대지 생성</span><span class="mode">읽기 전용 진단</span></div>
+    <h1>도시 진단 보고서</h1>
+    <p id="site-title" class="site-name"></p>
+    <p id="site-meta" class="hero-meta"></p>
+  </div>
+</header>
+<nav aria-label="보고서 목차" id="report-nav" hidden>
+  <div class="page">
+    <a href="#overview">진단 요약</a>
+    <a href="#water">수계와 입체층</a>
+    <a href="#mobility">보행과 주행</a>
+    <a href="#automatic">자동 보정</a>
+    <a href="#cost">표현 비용</a>
+    <a href="#crosswalks">횡단보도</a>
+    <a href="#buildings">건물 대조</a>
+    <a href="#inputs">입력과 누락</a>
+  </div>
+</nav>
+<main class="page">
+  <p id="report-error" class="notice">진단 데이터를 불러오는 중입니다.</p>
+  <noscript><p class="notice">브라우저에서 JavaScript를 사용하면 진단 결과를 열 수 있습니다.</p></noscript>
+  <div id="report" hidden>
+    <section id="overview" aria-labelledby="overview-title">
+      <div class="section-head"><h2 id="overview-title">진단 요약</h2><span id="overview-options" class="muted small"></span></div>
+      <dl id="overview-metrics" class="metrics"></dl>
+      <p class="notice">이 보고서는 생성 모델의 입력과 평면 형상을 대조합니다. 형상을 자동 변경하지 않습니다. 실제 통행 가능 여부, 턱·경사·장애물, 건물의 현장 치수는 별도 확인이 필요합니다.</p>
+    </section>
+
+    <section id="water" aria-labelledby="water-title">
+      <div class="section-head"><h2 id="water-title">수계와 입체층</h2><span id="water-options" class="muted small"></span></div>
+      <div class="panel">
+        <p id="water-empty" class="empty" hidden></p>
+        <div id="water-content" hidden>
+          <div class="review-grid">
+            <figure class="map-panel">
+              <div class="map-head"><h3>수계 평면 위치</h3><span class="small muted">대지와 수면 경계</span></div>
+              <label class="field" style="margin-top: 8px">수면·후보 선택<select id="water-choice"></select></label>
+              <div class="figure-map" id="water-map"></div>
+              <figcaption class="legend">
+                <span><i class="swatch" style="background:#61a6c7"></i>확정 수계 경계</span>
+                <span><i class="swatch warn"></i>위성 물 후보</span>
+                <span><i class="swatch site"></i>대지 경계</span>
+              </figcaption>
+              <p class="small muted">물가 실선을 따라가면 원자료 경계를 확인할 수 있습니다. 점선은 모델 반경 등으로 잘린 끝입니다.</p>
+            </figure>
+            <article class="evidence">
+              <div class="map-head"><h3>선택 대상의 근거</h3></div>
+              <dl class="facts" id="water-facts"></dl>
+            </article>
+          </div>
+          <div class="docs" style="border-top:1px solid var(--line)">
+            <details open><summary id="water-sources-heading">수계 입력과 보류</summary><div id="water-sources"></div><div id="water-review"></div></details>
+            <details open><summary id="support-heading">지지면 종류와 ID</summary><div id="supports"></div></details>
+            <details open><summary id="support-decisions-heading">지지면 배정과 보류</summary>
+              <div class="controls" style="padding-left:0">
+                <label class="field field-grow">검색<input id="support-query" type="search" placeholder="원본 ID, 지지면 ID 또는 사유"></label>
+                <label class="field">배정 상태<select id="support-filter">
+                  <option value="held">보류</option><option value="all">전체</option>
+                  <option value="assigned">배정</option><option value="clipped">중첩 부분 제외</option>
+                </select></label>
+              </div>
+              <p id="support-count" class="small muted"></p><div id="support-decisions"></div>
+            </details>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="mobility" aria-labelledby="mobility-title">
+      <div class="section-head">
+        <h2 id="mobility-title">보행과 주행</h2>
+        <a class="download-link" href="./보행주행비교.csv" download>원본·후보 비교 CSV 저장</a>
+      </div>
+      <dl class="metrics" id="mobility-summary"></dl>
+      <p class="small muted" id="mobility-scope" style="margin-top: 8px"></p>
+      <p class="notice">저장 모델과 검토 후보를 비교합니다. 후보는 모델에 적용하지 않습니다. 실제 보행 안전, 통행 가능 여부, 높이와 현장 장애물은 별도 확인합니다.</p>
+      <p class="empty" id="mobility-empty" hidden></p>
+      <div class="panel source-card" id="mobility-content" hidden>
+        <div class="controls">
+          <label class="field field-grow">검색<input type="search" id="mobility-query" placeholder="횡단보도 ID, 사유, 상태"></label>
+          <label class="field">검토 필터<select id="mobility-filter">
+            <option value="all">전체 횡단 기록</option>
+            <option value="prior">기존 경고</option>
+            <option value="added">추가 검출</option>
+            <option value="manual">수동 보정</option>
+            <option value="proposal">후보 형상 있음</option>
+            <option value="rest">기존 접속 후보</option>
+            <option value="missing">근거 미확인·생성 제외</option>
+          </select></label>
+          <label class="field field-case">횡단보도 선택<select id="mobility-choice"></select></label>
+          <div class="step"><button type="button" id="mobility-prev">이전</button><button type="button" id="mobility-next">다음</button></div>
+        </div>
+        <p class="control-note muted small" id="mobility-count" aria-live="polite"></p>
+        <p id="mobility-filter-empty" class="empty" hidden>검색어나 필터에 맞는 기록이 없습니다.</p>
+        <div id="mobility-detail" hidden>
+          <div class="selected">
+            <div class="case-head"><h3 id="mobility-name"></h3><span id="mobility-phase" class="badge"></span><span id="mobility-status" class="badge"></span></div>
+            <p class="small muted" id="mobility-location"></p>
+            <p class="small" id="mobility-reason"></p>
+          </div>
+          <div class="review-grid">
+            <figure class="map-panel">
+              <div class="map-head"><h3>저장 원본과 후보</h3><button type="button" id="mobility-to-cross">기존 양끝 판정</button></div>
+              <div class="side-tabs" aria-label="횡단 막대 비교 방식">
+                <button type="button" id="mobility-overlay" aria-pressed="true">함께</button>
+                <button type="button" id="mobility-original" aria-pressed="false">원본</button>
+                <button type="button" id="mobility-candidate" aria-pressed="false">후보</button>
+              </div>
+              <div class="figure-map" id="mobility-map"></div>
+              <figcaption class="legend">
+                <span><i class="swatch original"></i>저장 원본</span><span><i class="swatch proposal"></i>검토 후보</span>
+                <span><i class="swatch walk-mobility"></i>최종 보도 윗면</span><span><i class="swatch conflict"></i>중첩 검토 형상</span>
+                <span><i class="swatch island"></i>교통섬 연결</span>
+              </figcaption>
+              <p class="muted small" id="mobility-map-note"></p>
+            </figure>
+            <div class="evidence">
+              <h3>주행 검토 지표</h3>
+              <p class="muted small" id="mobility-compare-note"></p>
+              <div id="mobility-measures"></div>
+              <div id="mobility-findings"></div>
+            </div>
+          </div>
+          <div class="docs" style="border-top:1px solid var(--line)">
+            <details open><summary>보행 접속·높이·장애물</summary><div id="mobility-ends"></div></details>
+            <details open><summary id="mobility-island-heading">교통섬과 후속 횡단 경로</summary><div id="mobility-islands"></div></details>
+            <details><summary>수동 보정·검사 조건</summary><dl class="facts" id="mobility-facts"></dl></details>
+          </div>
+        </div>
+      </div>
+      <div class="panel docs source-card" id="mobility-driving" hidden>
+        <details open>
+          <summary id="mobility-road-heading">차선 간격과 노면표시 검토</summary>
+          <div class="controls" style="padding-left:0">
+            <label class="field field-grow">검색<input type="search" id="mobility-road-query" placeholder="차선·도색 ID 또는 사유"></label>
+            <label class="field">항목<select id="mobility-road-filter">
+              <option value="all">차선 간격과 노면표시</option><option value="lane">차선 간격</option><option value="paint">노면표시</option>
+            </select></label>
+          </div>
+          <div id="mobility-road-list"></div>
+          <div class="pager"><span id="mobility-road-count" class="small muted"></span>
+            <div class="step"><button type="button" id="mobility-road-prev">이전</button><button type="button" id="mobility-road-next">다음</button></div>
+          </div>
+        </details>
+      </div>
+    </section>
+
+    <section id="automatic" aria-labelledby="automatic-title">
+      <div class="section-head"><h2 id="automatic-title">자동 보정 이력</h2><span class="badge neutral" id="auto-status"></span></div>
+      <dl class="metrics" id="auto-metrics"></dl>
+      <p class="notice" id="auto-mode"></p>
+      <div class="panel source-card" id="auto-body" hidden>
+        <div class="controls">
+          <label class="field field-grow">검색<input type="search" id="auto-query" placeholder="도색 ID, 규칙, 사유"></label>
+          <label class="field">처리 상태<select id="auto-filter">
+            <option value="all">전체 기록</option><option value="applied">적용</option>
+            <option value="eligible">제안만</option><option value="held">보류·제안 전용</option>
+          </select></label>
+          <label class="field field-case">보정 대상 선택<select id="auto-choice"></select></label>
+        </div>
+        <p class="control-note muted small" id="auto-count" aria-live="polite"></p>
+        <p class="empty" id="auto-empty" hidden></p>
+        <div id="auto-selected" hidden>
+          <div class="selected">
+            <div class="case-head"><h3 id="auto-name"></h3><span class="badge neutral" id="auto-item-status"></span></div>
+            <p class="small" id="auto-item-reason"></p>
+            <p class="small muted" id="auto-item-location"></p>
+          </div>
+          <div class="review-grid">
+            <div class="map-panel">
+              <h3>도색 형상과 좌표</h3>
+              <div class="auto-compare">
+                <figure><div class="figure-map" id="auto-before"></div><figcaption class="small muted">보정 전 위치</figcaption></figure>
+                <figure><div class="figure-map" id="auto-after"></div><figcaption class="small muted" id="auto-after-label">보정 후보 위치</figcaption></figure>
+              </div>
+            </div>
+            <div class="evidence"><h3>형상 비교 근거</h3><dl class="facts" id="auto-item-facts"></dl></div>
+          </div>
+        </div>
+        <div class="docs" style="border-top:1px solid var(--line)">
+          <details open><summary>규칙별 상태와 검증</summary><div id="auto-rules-table"></div><div id="auto-checks"></div>
+            <dl class="facts" id="auto-qa"></dl></details>
+          <details open><summary>원복과 입력 파일 확인</summary><p class="small" id="auto-rollback"></p><dl class="facts" id="auto-proof"></dl></details>
+          <details id="auto-frame-check" hidden><summary>동일 시점의 저장 모델 비교</summary><div class="auto-compare" id="auto-frames"></div></details>
+        </div>
+      </div>
+      <p class="small muted" id="auto-crossing-proposals" style="margin-top: 8px"></p>
+    </section>
+
+    <section id="cost" aria-labelledby="cost-title">
+      <div class="section-head"><h2 id="cost-title">표현 비용</h2><span id="cost-mode" class="badge neutral"></span></div>
+      <dl id="cost-summary" class="metrics"></dl>
+      <p id="cost-scope" class="notice"></p>
+      <div id="cost-content" hidden>
+        <div class="panel source-card docs">
+          <details open><summary>저장·재열기 실측과 목표</summary><div id="cost-measured"></div>
+            <dl class="facts" id="cost-targets"></dl><div id="cost-checks"></div></details>
+          <details open><summary>SKP 본체와 부속 용량</summary><div id="cost-files"></div></details>
+        </div>
+        <div class="panel source-card">
+          <div class="controls">
+            <label class="field">타일 범위<select id="cost-filter">
+              <option value="all">모든 타일</option><option value="over">예산 초과 타일</option><option value="saved">표현 조정 타일</option>
+            </select></label>
+            <label class="field field-case">예상 타일 선택<select id="cost-tile"></select></label>
+            <label class="field">반복물 범위<select id="cost-placement-filter">
+              <option value="all">전체</option><option value="lightweight">원거리 표현 조정</option><option value="protected">상세 유지</option>
+            </select></label>
+          </div>
+          <div class="review-grid">
+            <figure class="map-panel">
+              <div class="map-head"><h3>타일별 예상 분포</h3><span class="muted small">모델 로컬 좌표</span></div>
+              <div class="figure-map" id="cost-map"></div>
+              <figcaption class="legend">
+                <span><i class="swatch site"></i>대지 경계</span><span><i class="swatch warn"></i>예산 초과</span>
+                <span><i class="swatch hit"></i>표현 조정</span>
+              </figcaption>
+            </figure>
+            <article class="evidence"><h3>선택 타일의 예상 부담</h3><dl class="facts" id="cost-tile-facts"></dl>
+              <p class="small muted" id="cost-map-note"></p></article>
+          </div>
+          <div class="docs">
+            <details open><summary>거리대별 예상 전개 면</summary><p class="small muted" id="cost-band-note"></p><div id="cost-bands"></div></details>
+            <details open><summary id="cost-placements-heading">타일의 원거리 조정과 상세 유지</summary>
+              <div id="cost-placements"></div><div class="pager">
+                <span id="cost-placement-count" class="small muted"></span>
+                <div class="step"><button type="button" id="cost-placement-prev">이전</button><button type="button" id="cost-placement-next">다음</button></div>
+              </div>
+            </details>
+            <details open><summary>보호 근거와 전체 상세로 복구</summary><div id="cost-protected"></div>
+              <p class="small">기존 상세 형상이 필요하면 ④에서 ‘전체 상세’를 선택하고 같은 작업본과 옵션으로 새로 생성합니다.</p>
+            </details>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="crosswalks" aria-labelledby="cross-title">
+      <div class="section-head"><h2 id="cross-title">횡단보도 양끝</h2><span class="muted small">최종 생성 입력의 보도 면과 횡단 막대</span></div>
+      <div class="panel">
+        <div class="controls">
+          <label class="field field-grow">검색<input type="search" id="cross-query" placeholder="횡단보도 ID 또는 사유"></label>
+          <label class="field">판정 필터
+            <select id="cross-filter">
+              <option value="all">전체 횡단보도</option>
+              <option value="attention">검토할 횡단보도</option>
+              <option value="changed">중앙 판정이 달라진 횡단보도</option>
+              <option value="0">양끝 보류</option>
+              <option value="1">한쪽 보류</option>
+              <option value="2">추가 검토</option>
+              <option value="4">자료 부족</option>
+              <option value="3">접속 후보</option>
+            </select>
+          </label>
+          <label class="field field-case">횡단보도 선택<select id="cross-choice"></select></label>
+          <div class="step"><button type="button" id="cross-prev">이전</button><button type="button" id="cross-next">다음</button></div>
+        </div>
+        <p class="control-note muted small" id="cross-count" aria-live="polite"></p>
+        <p class="empty" id="cross-empty" hidden></p>
+        <div id="cross-content" hidden>
+          <div class="selected">
+            <div class="case-head"><h3 id="cross-name"></h3><span id="cross-level" class="badge"></span></div>
+            <p id="cross-reason" class="small"></p>
+            <p id="cross-location" class="small muted"></p>
+          </div>
+          <div class="review-grid">
+            <figure class="map-panel">
+              <div class="map-head"><h3>접속부 확대</h3><span class="small muted">횡단 막대에서 보도로 향하는 방향 →</span></div>
+              <div class="side-tabs" aria-label="횡단보도 양끝 비교">
+                <button type="button" id="side-a" aria-pressed="false">A끝</button>
+                <button type="button" id="side-b" aria-pressed="false">B끝</button>
+              </div>
+              <div class="figure-map" id="cross-map"></div>
+              <figcaption class="legend">
+                <span><i class="swatch walk"></i>보도 윗면</span><span><i class="swatch bar"></i>횡단 막대</span>
+                <span><i class="swatch hit"></i>범위 내 확인</span><span><i class="swatch warn"></i>거리 초과·미확인</span>
+              </figcaption>
+              <p class="small muted" id="cross-map-note"></p>
+            </figure>
+            <article class="evidence">
+              <div class="map-head"><h3 id="end-heading">접속 판정 근거</h3><span id="end-check" class="badge neutral"></span></div>
+              <dl class="facts" id="end-facts"></dl>
+              <div class="trace" id="end-trace"><h4 id="end-trace-heading"></h4><p class="small" id="end-evidence"></p></div>
+              <p class="small muted" style="margin-top: 9px">중앙과 좌우 0.60 m 지점에서 연속 0.60 m 이상인 첫 보도 구간까지 잽니다. 판정 기준은 3.25 m, 최대 탐색은 5.25 m입니다.</p>
+            </article>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="buildings" aria-labelledby="building-title">
+      <div class="section-head"><h2 id="building-title">건물 대조</h2><span class="muted small">대지 접촉, 거리, 대조 사유를 기준으로 정렬</span></div>
+      <div class="panel">
+        <div class="controls">
+          <label class="field field-grow">검색<input type="search" id="building-query" placeholder="건물명, ID 또는 사유"></label>
+          <label class="field">검토 범위
+            <select id="building-filter">
+              <option value="attention" selected>검토할 건물</option>
+              <option value="review">주소 윤곽 대조 필요</option>
+              <option value="near">150 m 이내 · 윤곽 대조 + 높이 추정</option>
+              <option value="estimated">높이 추정</option>
+              <option value="clipped">모델 범위에서 절단</option>
+              <option value="target">대지 대상</option>
+              <option value="all">전체 건물</option>
+            </select>
+          </label>
+        </div>
+        <p class="control-note muted small" id="building-count" aria-live="polite"></p>
+        <p class="empty" id="building-empty" hidden></p>
+        <div class="building-grid" id="building-content" hidden>
+          <aside class="building-list" aria-label="건물 선택 목록">
+            <ol id="building-list"></ol>
+            <div class="pager"><span id="building-page" class="small muted"></span><div class="step">
+              <button type="button" id="building-prev" aria-label="건물 목록 이전 페이지">이전</button>
+              <button type="button" id="building-next" aria-label="건물 목록 다음 페이지">다음</button>
+            </div></div>
+          </aside>
+          <div class="building-detail">
+            <div class="selected">
+              <div class="case-head"><h3 id="building-name"></h3><span id="building-priority" class="badge"></span></div>
+              <p id="building-reason" class="small"></p>
+            </div>
+            <figure class="map-panel">
+              <div class="map-head"><h3>위치 조감</h3><button type="button" id="building-scale" aria-pressed="false">건물 주변 확대</button></div>
+              <div class="figure-map" id="building-map"></div>
+              <figcaption class="legend">
+                <span><i class="swatch warn"></i>선택 건물</span><span><i class="swatch site"></i>대지 경계</span><span><i class="swatch neighbor"></i>주변 건물 중심</span>
+              </figcaption>
+              <p id="building-map-note" class="small muted"></p>
+              <dl class="facts" id="building-facts"></dl>
+            </figure>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="inputs" aria-labelledby="inputs-title">
+      <div class="section-head"><h2 id="inputs-title">입력과 누락</h2><span class="muted small">파일 지문, 입력 상태와 생성 범위</span></div>
+      <div class="panel docs">
+        <details open><summary id="warnings-heading">경고와 근거</summary><div id="warnings"></div><div id="notes"></div></details>
+        <details open><summary id="reopen-heading">SketchUp 재열기 기록</summary><dl class="facts" id="reopen-facts"></dl></details>
+        <details open><summary id="csv-heading">검토 CSV 대조</summary><div id="csv-checks"></div></details>
+        <details open><summary id="corrections-heading">횡단보도 수동 보정</summary><div id="corrections"></div></details>
+        <details open><summary id="omitted-heading">생성 제외 건물</summary><div id="omitted"></div></details>
+        <details open><summary id="files-heading">입력 파일 지문</summary><div id="files"></div><dl class="facts" id="input-facts"></dl></details>
+      </div>
+    </section>
+  </div>
+</main>
+<footer><div class="page">지적도 및 대지 생성 · 도시 진단</div></footer>
+<script type="application/json" id="audit-data">__AUDIT_DATA__</script>
+<script>
+"use strict";
+
+const get = id => document.getElementById(id);
+const array = value => Array.isArray(value) ? value : [];
+const number = value => typeof value === "number" && Number.isFinite(value);
+const text = (value, fallback = "미확인") => value === null || value === undefined || value === "" ? fallback : String(value);
+const write = (id, value) => { get(id).textContent = value; };
+const format = (value, places = 0) => number(value) ? value.toLocaleString("ko-KR", {
+  minimumFractionDigits: places,
+  maximumFractionDigits: places
+}) : "미확인";
+const meters = (value, places = 2) => number(value) ? `${format(value, places)} m` : "미확인";
+const xy = value => Array.isArray(value) && number(value[0]) && number(value[1]);
+const ring = points => array(points).filter(xy);
+const rings = points => array(points).map(ring).filter(points => points.length >= 3);
+const range = 5.25;
+const limit = 3.25;
+const samples = [
+  {label: "왼쪽", y: .6},
+  {label: "중앙", y: 0},
+  {label: "오른쪽", y: -.6}
+];
+const levels = [
+  {label: "양끝 보류", tone: "high", order: 0},
+  {label: "한쪽 보류", tone: "warn", order: 1},
+  {label: "추가 검토", tone: "warn", order: 2},
+  {label: "접속 후보", tone: "", order: 4},
+  {label: "자료 부족", tone: "neutral", order: 3}
+];
+const buildingPriorities = [
+  "대지 접촉",
+  "근경 · 윤곽과 높이",
+  "근경 단일 이슈 또는 원거리 중복 이슈",
+  "단일 이슈 또는 거리 미확인",
+  "검토 표시 없음"
+];
+const reviewLevel = crossing => Number.isInteger(crossing.level) && levels[crossing.level] ? crossing.level : 4;
+const hasChange = crossing => array(crossing.ends).some(end => end?.changed === true);
+const optionState = value => value === true ? "켜짐" : value === false ? "꺼짐" : "미확인";
+
+function buildingPriority(building) {
+  if (Number.isInteger(building.priority) && buildingPriorities[building.priority - 1]) return building.priority;
+  if (building.distance === 0) return 1;
+  const near = number(building.distance) && building.distance <= 150;
+  const both = building.review === true && building.estimated === true;
+  const hasIssue = building.review === true || building.estimated === true || building.clipped === true;
+  if (near && both) return 2;
+  if ((near && hasIssue) || both) return 3;
+  return hasIssue || !number(building.distance) ? 4 : 5;
+}
+
+function element(tag, value, className) {
+  const node = document.createElement(tag);
+  if (value !== undefined) node.textContent = value;
+  if (className) node.className = className;
+  return node;
+}
+
+function badge(id, label, tone = "") {
+  const labelElement = get(id);
+  labelElement.textContent = label;
+  labelElement.className = tone ? `badge ${tone}` : "badge";
+}
+
+function facts(id, rows) {
+  get(id).replaceChildren(...rows.map(([label, value, cls]) => {
+    const row = element("div");
+    row.append(element("dt", label), element("dd", value, cls));
+    return row;
+  }));
+}
+
+function table(container, headers, rows, className = "") {
+  const wrapper = element("div", undefined, `table-scroll ${className}`);
+  wrapper.tabIndex = 0;
+  wrapper.setAttribute("role", "region");
+  wrapper.setAttribute("aria-label", headers[0] + " 표");
+  const grid = element("table");
+  const head = grid.createTHead().insertRow();
+  for (const heading of headers) {
+    const cell = element("th", heading);
+    cell.scope = "col";
+    head.append(cell);
+  }
+  const body = grid.createTBody();
+  for (const cells of rows) {
+    const row = body.insertRow();
+    for (const [value, cls] of cells) row.append(element("td", text(value), cls));
+  }
+  wrapper.append(grid);
+  container.append(wrapper);
+}
+
+function list(container, heading, values, emptyText) {
+  container.replaceChildren(element("p", heading, "small"));
+  if (!values.length) {
+    container.append(element("p", emptyText, "small muted"));
+    return;
+  }
+  const items = element("ul", undefined, "small");
+  for (const value of values) items.append(element("li", text(value)));
+  container.append(items);
+}
+
+function svgElement(tag, attrs, label) {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, String(value));
+  if (label !== undefined) node.textContent = label;
+  return node;
+}
+
+function chart(container, label, width, height) {
+  const svg = svgElement("svg", {viewBox: `0 0 ${width} ${height}`, role: "img", "aria-label": label});
+  svg.append(svgElement("title", {}, label));
+  get(container).replaceChildren(svg);
+  return svg;
+}
+
+function line(svg, x1, y1, x2, y2, attrs = {}) {
+  svg.append(svgElement("line", {x1, y1, x2, y2, ...attrs}));
+}
+
+function mapLabel(svg, x, y, label, cls = "map-label", attributes = {}) {
+  svg.append(svgElement("text", {x, y, class: cls, ...attributes}, label));
+}
+
+function projection(width, height, bounds, inset = 35) {
+  const [xmin, ymin, xmax, ymax] = bounds;
+  const scale = Math.min((width - 2 * inset) / Math.max(1, xmax - xmin),
+    (height - 2 * inset) / Math.max(1, ymax - ymin));
+  return {
+    x: value => width / 2 + (value - (xmin + xmax) / 2) * scale,
+    y: value => height / 2 - (value - (ymin + ymax) / 2) * scale,
+    scale
+  };
+}
+
+function shape(svg, loops, map, attrs) {
+  if (!loops.length) return;
+  const path = loops.map(points => {
+    const mapped = points.map(([x, y]) => `${map.x(x).toFixed(2)},${map.y(y).toFixed(2)}`);
+    return `M${mapped.join(" L")} Z`;
+  }).join(" ");
+  svg.append(svgElement("path", {d: path, ...attrs}));
+}
+
+function coordinates(x, y, origin) {
+  if (!xy([x, y])) return "평면 위치 미확인";
+  const local = `모델 X ${format(x, 2)} · Y ${format(y, 2)} m`;
+  if (!xy(origin)) return local;
+  return `EPSG:5186 E ${format(x + origin[0], 2)} · N ${format(y + origin[1], 2)} m · ${local}`;
+}
+
+function emptyCrossings(data, count) {
+  if (count) return "검색어나 판정 필터에 맞는 횡단보도가 없습니다.";
+  if (data.crossEnabled === false) return "횡단보도 옵션이 꺼져 있어 출력 대상 횡단보도가 없습니다.";
+  return "이 입력에는 진단할 횡단보도 기록이 없습니다. 입력과 누락 항목에서 자료 상태를 확인할 수 있습니다.";
+}
+
+function overview(data, crossings, buildings) {
+  const count = level => crossings.filter(item => reviewLevel(item) === level).length;
+  const crossingReview = count(0) + count(1) + count(2);
+  const changedEnds = crossings.reduce((sum, item) => sum + array(item.ends).filter(end => end?.changed === true).length, 0);
+  const totalEnds = crossings.reduce((sum, item) => sum + array(item.ends).filter(end => end?.side === "A" || end?.side === "B").length, 0);
+  const buildingReview = buildings.filter(item => item.review === true);
+  const nearBoth = buildingReview.filter(item =>
+    item.estimated === true && number(item.distance) && item.distance <= 150).length;
+  const metrics = [
+    ["횡단보도 기록", crossings.length ? `${format(crossings.length)}개` : data.crossEnabled === false ? "옵션 꺼짐" : "기록 없음",
+      crossings.length ? `양끝 기록 ${format(totalEnds)}곳 · 접속 후보 ${format(count(3))}개` : "입력과 누락에서 확인"],
+    ["횡단보도 검토", crossings.length ? `${format(crossingReview)}개` : "—",
+      crossings.length ? `기존 보류 ${format(count(0) + count(1))} · 추가 검토 ${format(count(2))} · 자료 부족 ${format(count(4))}` : "검토 집계 대상 없음"],
+    ["중앙 판정 차이", totalEnds ? `${format(changedEnds)}곳` : "—",
+      "기존 판정과 최종 보도 면 중앙선 대조"],
+    ["건물 윤곽 대조 필요", buildings.length ? `${format(buildingReview.length)}동` : "기록 없음",
+      buildings.length ? `전체 ${format(buildings.length)}동 · 150 m 이내 윤곽과 높이 ${format(nearBoth)}동` : "건물 기록 미확인"]
+  ];
+  get("overview-metrics").replaceChildren(...metrics.map(([label, value, detail]) => {
+    const item = element("div", undefined, "metric");
+    const content = element("dd");
+    content.append(element("b", value, "value"), element("span", detail, "detail"));
+    item.append(element("dt", label), content);
+    return item;
+  }));
+  write("overview-options", `횡단보도 ${optionState(data.crossEnabled)} · 보도 ${optionState(data.walkEnabled)}`);
+}
+
+function drawCrossing(crossing, end, walkEnabled) {
+  const walk = rings(end?.walk);
+  const bars = rings(end?.bars);
+  const svg = chart("cross-map", `횡단보도 ${text(crossing.id)} ${text(end?.side, "")}끝의 보도와 세 검사선`, 760, 416);
+  const map = projection(760, 416, [-3.6, -3.25, 7.1, 3.25], 35);
+  const plotLeft = map.x(-2.3);
+  const plotRight = map.x(6.2);
+  const plotTop = map.y(3.25);
+  const plotBottom = map.y(-3.25);
+  const clip = svgElement("clipPath", {id: "cross-plot"});
+  clip.append(svgElement("rect", {x: plotLeft, y: plotTop, width: plotRight - plotLeft, height: plotBottom - plotTop}));
+  const geometry = svgElement("g", {"clip-path": "url(#cross-plot)"});
+  svg.append(clip, geometry);
+  for (let x = -2; x <= 6; x++) line(geometry, map.x(x), plotBottom, map.x(x), plotTop, {stroke: "#456258", "stroke-opacity": .52});
+  for (let y = -3; y <= 3; y++) line(geometry, plotLeft, map.y(y), plotRight, map.y(y), {stroke: "#456258", "stroke-opacity": .52});
+  shape(geometry, walk, map, {fill: "#648f79", "fill-rule": "evenodd"});
+  for (const points of bars) shape(geometry, [points], map, {fill: "#f2faef", stroke: "#304e43", "stroke-width": 1});
+
+  if (end && bars.length) {
+    const threshold = map.x(limit);
+    line(svg, threshold, plotTop, threshold, map.y(-2.33), {stroke: "#17332c", "stroke-width": 5});
+    line(svg, threshold, plotTop, threshold, map.y(-2.33), {stroke: "#ffd198", "stroke-width": 2, "stroke-dasharray": "5 6"});
+    mapLabel(svg, threshold, plotTop - 10, "3.25 m 기준", "map-label cross-threshold", {"text-anchor": "middle"});
+    for (const [index, sample] of samples.entries()) {
+      const hit = array(end.hits)[index];
+      const y = map.y(sample.y);
+      const inRange = number(hit) && hit <= limit;
+      const paint = inRange ? "#9aefd2" : "#ffd198";
+      line(svg, map.x(0), y, map.x(range), y, {stroke: "#172f2b", "stroke-width": 5});
+      line(svg, map.x(0), y, map.x(range), y, {stroke: paint, "stroke-width": 2, "stroke-dasharray": "5 5"});
+      svg.append(svgElement("circle", {cx: map.x(0), cy: y, r: 3, fill: paint, stroke: "#16332b"}));
+      mapLabel(svg, plotLeft - 16, y + 6, sample.label, "map-label map-label-strong", {"text-anchor": "end"});
+      if (number(hit) && hit >= 0 && hit <= range) {
+        svg.append(svgElement("circle", {cx: map.x(hit), cy: y, r: 5.5, fill: paint, stroke: "#16332b", "stroke-width": 2}));
+      }
+      const tone = inRange ? "cross-distance-ok" : "cross-distance-warn";
+      mapLabel(svg, plotRight + 16, y + 6, meters(hit), `map-small cross-distance ${tone}`);
+    }
+    line(svg, map.x(0), map.y(-2.65), map.x(5), map.y(-2.65), {stroke: "#97b9a9"});
+    for (let x = 0; x <= 5; x++) {
+      line(svg, map.x(x), map.y(-2.69), map.x(x), map.y(-2.6), {stroke: "#97b9a9"});
+      mapLabel(svg, map.x(x), map.y(-2.98), x === 5 ? "5 m" : String(x), "map-small", {"text-anchor": "middle"});
+    }
+  }
+
+  const note = [];
+  if (!end) note.push("선택한 끝의 검사 기록이 없습니다.");
+  if (end && !bars.length) note.push("이 끝의 막대 형상 기록이 없습니다.");
+  if (walkEnabled === false) note.push("보도 옵션이 꺼져 있습니다.");
+  if (end && !walk.length) note.push("이 그림에 표시할 보도 면 기록이 없습니다.");
+  if (end && bars.length && walk.length) note.push("가로축의 0 m는 끝 막대 중심입니다.");
+  write("cross-map-note", note.join(" "));
+}
+
+function crosswalks(data, crossings) {
+  let results = [];
+  let selected;
+  let side;
+  const query = get("cross-query");
+  const filter = get("cross-filter");
+  const chooser = get("cross-choice");
+  const navButtons = [get("cross-prev"), get("cross-next")];
+  const sideButtons = [get("side-a"), get("side-b")];
+  query.disabled = filter.disabled = !crossings.length;
+
+  function preferredSide(crossing) {
+    const ends = array(crossing?.ends);
+    const end = ends.find(item => item?.changed === true) ??
+      ends.find(item => item && (item.old && item.old !== "접속 후보" ||
+        array(item.hits).some(hit => !number(hit) || hit > limit))) ??
+      ends[0];
+    return end?.side === "B" ? "B" : "A";
+  }
+
+  function render() {
+    const crossing = selected;
+    const blank = !crossing;
+    get("cross-empty").hidden = !blank;
+    get("cross-content").hidden = blank;
+    const index = results.indexOf(crossing);
+    navButtons[0].disabled = index < 1;
+    navButtons[1].disabled = index < 0 || index >= results.length - 1;
+    if (blank) {
+      write("cross-empty", emptyCrossings(data, crossings.length));
+      return;
+    }
+    chooser.value = String(index);
+    const level = levels[reviewLevel(crossing)];
+    write("cross-name", text(crossing.id, "ID 미확인"));
+    badge("cross-level", level.label, level.tone);
+    write("cross-reason", text(crossing.reason, "검토 사유 기록 없음"));
+    write("cross-location", coordinates(crossing.x, crossing.y, data.origin));
+
+    const ends = array(crossing.ends);
+    const end = ends.find(item => item?.side === side);
+    for (const [index, button] of sideButtons.entries()) {
+      const letter = index === 0 ? "A" : "B";
+      const available = ends.some(item => item?.side === letter);
+      button.textContent = available ? `${letter}끝` : `${letter}끝 미기록`;
+      button.disabled = !available;
+      button.setAttribute("aria-pressed", String(side === letter));
+    }
+    write("end-heading", `${side}끝 판정 근거`);
+    badge("end-check", text(end?.check, "재검사 기록 없음"), end?.changed ? "warn" : "neutral");
+    const hits = array(end?.hits);
+    facts("end-facts", [
+      ["기존 판정", text(end?.old)],
+      ["기존 중앙 거리", meters(end?.gap), "mono"],
+      ...samples.map(({label}, index) => [`재검사 ${label}`, meters(hits[index]), "mono"])
+    ]);
+    get("end-trace").classList.toggle("changed", end?.changed === true);
+    write("end-trace-heading", end?.changed ? "중앙 판정 차이 추적" : "거리 산정 근거");
+    const reason = text(end?.evidence, "이 끝의 추가 근거 기록이 없습니다.");
+    write("end-evidence", end?.changed === true ?
+      `${text(end.old)} (${meters(end.gap)}) → ${text(end.check)} (${meters(hits[1])}). ${reason}` : reason);
+    drawCrossing(crossing, end, data.walkEnabled);
+  }
+
+  function choose(crossing) {
+    if (selected !== crossing || !side) side = preferredSide(crossing);
+    selected = crossing;
+    render();
+  }
+
+  function update() {
+    const keyword = query.value.trim().toLocaleLowerCase("ko-KR");
+    results = crossings.filter(item => {
+      const level = reviewLevel(item);
+      const mode = filter.value;
+      const relevant = mode === "all" || mode === "attention" && level !== 3 ||
+        mode === "changed" && hasChange(item) || mode === String(level);
+      return relevant && [
+        item.id, item.reason, levels[level].label, ...array(item.ends).map(end => end?.evidence)
+      ].join(" ").toLocaleLowerCase("ko-KR").includes(keyword);
+    });
+    chooser.replaceChildren(...results.map((item, index) => {
+      const extra = hasChange(item) ? " · 판정 차이" : "";
+      const option = element("option", `${text(item.id, "ID 미확인")} · ${levels[reviewLevel(item)].label}${extra}`);
+      option.value = String(index);
+      return option;
+    }));
+    chooser.disabled = !results.length;
+    write("cross-count", `표시 ${format(results.length)}개 / 전체 ${format(crossings.length)}개`);
+    choose(results.includes(selected) ? selected : results[0]);
+  }
+
+  query.addEventListener("input", update);
+  filter.addEventListener("change", update);
+  chooser.addEventListener("change", () => choose(results[Number(chooser.value)]));
+  navButtons[0].addEventListener("click", () => choose(results[results.indexOf(selected) - 1]));
+  navButtons[1].addEventListener("click", () => choose(results[results.indexOf(selected) + 1]));
+  sideButtons[0].addEventListener("click", () => { side = "A"; render(); });
+  sideButtons[1].addEventListener("click", () => { side = "B"; render(); });
+  update();
+}
+
+function bounds(points, padding) {
+  const box = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const [x, y] of points) {
+    box[0] = Math.min(box[0], x);
+    box[1] = Math.min(box[1], y);
+    box[2] = Math.max(box[2], x);
+    box[3] = Math.max(box[3], y);
+  }
+  return [box[0] - padding, box[1] - padding, box[2] + padding, box[3] + padding];
+}
+
+function drawBuilding(building, buildings, site, zoom) {
+  const width = 760;
+  const height = 370;
+  const svg = chart("building-map", `${text(building.name, text(building.id, "선택 건물"))}과 대지의 북쪽 기준 평면 위치`, width, height);
+  const loops = rings(building.loops);
+  const buildingCenter = [building.x, building.y];
+  const allBuildingPoints = loops.flat();
+  if (xy(buildingCenter)) allBuildingPoints.push(buildingCenter);
+  const points = zoom ? allBuildingPoints : [...allBuildingPoints, ...site.flat()];
+  if (!points.length) {
+    mapLabel(svg, width / 2, height / 2, "표시할 위치 형상이 없습니다.", "map-label map-label-strong", {"text-anchor": "middle"});
+    write("building-map-note", "선택 건물과 대지의 위치 기록이 없습니다.");
+    return;
+  }
+
+  const map = projection(width, height, bounds(points, zoom || !site.length ? 16 : 24), 28);
+  const step = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000]
+    .reduce((best, current) => Math.abs(map.scale * current - 95) < Math.abs(map.scale * best - 95) ? current : best, 1);
+  for (let x = 42; x < width; x += 48) line(svg, x, 0, x, height, {stroke: "#304c43"});
+  for (let y = 42; y < height; y += 48) line(svg, 0, y, width, y, {stroke: "#304c43"});
+  const neighbors = [];
+  for (const neighbor of buildings) {
+    if (neighbor === building || !xy([neighbor.x, neighbor.y])) continue;
+    const x = map.x(neighbor.x);
+    const y = map.y(neighbor.y);
+    if (x < 0 || x > width || y < 0 || y > height) continue;
+    neighbors.push(`M${(x - 2).toFixed(2)},${y.toFixed(2)}h4`);
+  }
+  if (neighbors.length) svg.append(svgElement("path", {d: neighbors.join(" "), stroke: "#7b8e86", "stroke-width": 3}));
+  shape(svg, site, map, {fill: "#618f82", "fill-opacity": .52, "fill-rule": "evenodd", stroke: "#a2d9ca", "stroke-width": 2});
+  shape(svg, loops, map, {fill: "#ffd198", "fill-opacity": .78, "fill-rule": "evenodd", stroke: "#ffe9c8", "stroke-width": 1.6});
+  if (xy(buildingCenter)) {
+    const cx = map.x(buildingCenter[0]);
+    const cy = map.y(buildingCenter[1]);
+    svg.append(svgElement("circle", {cx, cy, r: 6, fill: "#162f28", stroke: "#ffd198", "stroke-width": 2}));
+  }
+  const rulerY = height - 25;
+  const rulerEnd = 20 + step * map.scale;
+  line(svg, 20, rulerY, rulerEnd, rulerY, {stroke: "#e5f0e9", "stroke-width": 2});
+  line(svg, 20, rulerY - 4, 20, rulerY + 4, {stroke: "#e5f0e9", "stroke-width": 2});
+  line(svg, rulerEnd, rulerY - 4, rulerEnd, rulerY + 4, {stroke: "#e5f0e9", "stroke-width": 2});
+  mapLabel(svg, 20, rulerY - 9, meters(step, 0), "map-small");
+  mapLabel(svg, width - 15, 28, "↑ 북", "map-label map-label-strong", {"text-anchor": "end"});
+
+  const note = [];
+  if (!loops.length) note.push("선택 건물 윤곽 기록이 없습니다.");
+  if (!site.length) note.push("대지 경계 기록이 없습니다.");
+  if (zoom && site.length) note.push("확대 범위에 따라 대지 경계가 화면 밖에 있을 수 있습니다.");
+  write("building-map-note", note.join(" "));
+}
+
+function buildingReview(data, buildings) {
+  const site = rings(data.site);
+  const pageSize = 7;
+  const query = get("building-query");
+  const filter = get("building-filter");
+  const zoomButton = get("building-scale");
+  const prev = get("building-prev");
+  const next = get("building-next");
+  let currentPage = 0;
+  let results = [];
+  let selected;
+  let zoom = false;
+  query.disabled = filter.disabled = !buildings.length;
+
+  function renderBuilding() {
+    if (!selected) return;
+    const building = selected;
+    write("building-name", text(building.name, text(building.id, "ID 미확인")));
+    const priority = buildingPriority(building);
+    badge("building-priority", `우선순위 ${priority} · ${buildingPriorities[priority - 1]}`,
+      priority === 1 ? "high" : priority < 4 ? "warn" : "neutral");
+    write("building-reason", text(building.reason, "대조 사유 기록 없음"));
+    zoomButton.textContent = zoom ? "대지와 함께 보기" : "건물 주변 확대";
+    zoomButton.setAttribute("aria-pressed", String(zoom));
+    drawBuilding(building, buildings, site, zoom);
+    facts("building-facts", [
+      ["건물 ID", text(building.id), "mono"],
+      ["위치", coordinates(building.x, building.y, data.origin)],
+      ["대지 거리", meters(building.distance), "mono"],
+      ["대지 경계까지 거리", meters(building.boundaryDistance), "mono"],
+      ["모델 높이", meters(building.height), "mono"],
+      ["높이 분류", building.estimated === true ? "추정 높이" :
+        building.estimated === false ? "입력 높이" : "미확인"],
+      ["윤곽 일치도", number(building.iou) ? `${format(building.iou * 100, 1)}%` : "미확인", "mono"],
+      ["윤곽 중심 차이", meters(building.offset), "mono"],
+      ["모델 근거", Number.isInteger(building.modelIndex) ? `model.json · buildings 순서 ${format(building.modelIndex)}` : "미확인"],
+      ["대지 대상 · 경계 절단", `${building.target === true ? "대상" : building.target === false ? "대상 표시 없음" : "미확인"} · ${building.clipped === true ? "절단 표시 있음" : building.clipped === false ? "절단 표시 없음" : "미확인"}`]
+    ]);
+  }
+
+  function updateSelection(building, buttons) {
+    if (selected !== building) zoom = false;
+    selected = building;
+    for (const [item, button] of buttons) button.setAttribute("aria-current", String(item === selected));
+    renderBuilding();
+  }
+
+  function renderPage() {
+    const size = Math.ceil(results.length / pageSize);
+    const items = results.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
+    const buttons = new Map();
+    const entries = items.map(building => {
+      const entry = element("li");
+      const button = element("button");
+      button.type = "button";
+      button.append(
+        element("b", text(building.name, text(building.id, "ID 미확인"))),
+        element("span", `우선순위 ${buildingPriority(building)} · ${text(building.id)} · 대지 ${meters(building.distance)}`, "muted")
+      );
+      buttons.set(building, button);
+      button.addEventListener("click", () => updateSelection(building, buttons));
+      entry.append(button);
+      return entry;
+    });
+    get("building-list").replaceChildren(...entries);
+    prev.disabled = currentPage < 1;
+    next.disabled = currentPage >= size - 1;
+    write("building-page", `${format(currentPage + 1)} / ${format(size)} 페이지`);
+    updateSelection(items.includes(selected) ? selected : items[0], buttons);
+  }
+
+  function update() {
+    const keyword = query.value.trim().toLocaleLowerCase("ko-KR");
+    const mode = filter.value;
+    results = buildings.filter(building => {
+      const relevant = mode === "all" || mode === "target" && building.target === true ||
+        mode === "attention" && buildingPriority(building) < 5 ||
+        mode === "review" && building.review === true ||
+        mode === "near" && building.review === true && building.estimated === true &&
+          number(building.distance) && building.distance <= 150 ||
+        mode === "estimated" && building.estimated === true ||
+        mode === "clipped" && building.clipped === true;
+      return relevant && [building.id, building.name, building.reason].join(" ").toLocaleLowerCase("ko-KR").includes(keyword);
+    });
+    write("building-count", `표시 ${format(results.length)}동 / 전체 ${format(buildings.length)}동`);
+    get("building-content").hidden = !results.length;
+    get("building-empty").hidden = results.length > 0;
+    if (!results.length) {
+      write("building-empty", buildings.length ?
+        "현재 검색어와 검토 범위에서 해당하는 건물이 없습니다. 전체 건물로 범위를 넓힐 수 있습니다." :
+        "이 입력에는 건물 기록이 없습니다. 입력과 누락에서 자료 상태를 확인할 수 있습니다.");
+      return;
+    }
+    const activeIndex = results.indexOf(selected);
+    currentPage = activeIndex >= 0 ? Math.floor(activeIndex / pageSize) : 0;
+    renderPage();
+  }
+
+  query.addEventListener("input", update);
+  filter.addEventListener("change", update);
+  prev.addEventListener("click", () => { currentPage--; renderPage(); });
+  next.addEventListener("click", () => { currentPage++; renderPage(); });
+  zoomButton.addEventListener("click", () => { zoom = !zoom; renderBuilding(); });
+  update();
+}
+
+const waterNames = {river:"하천", lake:"호수", sea:"해수면", ground:"지형", deck:"교량 상판", underpass:"지하차도", water:"수면"};
+const waterStates = {held:"보류", accepted:"경계 확인", candidate:"검토 후보", represented:"표현",
+  disabled:"옵션 꺼짐", assigned:"배정", clipped:"중첩 부분 제외", ok:"조회 완료", empty:"조회 0건",
+  missing:"자료 없음", failed:"조회 실패", partial:"일부 확보"};
+const waterName = value => Object.hasOwn(waterNames, value) ? waterNames[value] : text(value);
+const waterState = value => Object.hasOwn(waterStates, value) ? waterStates[value] : text(value);
+
+function paths(svg, lines, map, attrs) {
+  for (const raw of array(lines)) {
+    const points = array(raw).filter(xy).map(([x, y]) => `${map.x(x).toFixed(2)},${map.y(y).toFixed(2)}`);
+    if (points.length > 1) svg.append(svgElement("polyline", {points: points.join(" "), fill: "none", ...attrs}));
+    if (points.length === 1) {
+      const [cx, cy] = points[0].split(",");
+      svg.append(svgElement("circle", {cx, cy, r:5, fill: attrs.stroke}));
+    }
+  }
+}
+
+function waterReport(data) {
+  const hydro = data.hydro;
+  if (!hydro) {
+    get("water-empty").hidden = false;
+    write("water-empty", "이 생성 결과에는 수계와 입체 지지면 자료가 없습니다.");
+    return;
+  }
+  const option = key => array(data.elements).includes(key) ? "켜짐" : "꺼짐";
+  write("water-options", `수면 ${option("water_surface")} · 물가 ${option("water_shore")} · 위성 후보 ${option("water_candidate")}`);
+  get("water-content").hidden = false;
+  const chooser = get("water-choice");
+  const site = rings(data.site);
+  const surfaces = array(hydro.surfaces);
+  const candidates = array(hydro.candidates);
+  const review = array(hydro.review);
+  const choices = [...surfaces, ...candidates, ...review.filter(item => array(item.paths).some(line => array(line).some(xy)))];
+  const decision = item => item.reason ??
+    (item.status === "candidate" ? "WorldCover 2021의 위성 물 후보 · 확정 필요" :
+      item.surfaceOutput ? "수면 출력" : "수면 형상 출력 없음");
+  chooser.replaceChildren(...choices.map((item, index) => {
+    const row = element("option", `${waterName(item.kind ?? "검토")} · ${text(item.id)} · ${decision(item)}`);
+    row.value = String(index);
+    return row;
+  }));
+  chooser.disabled = choices.length === 0;
+
+  function renderWater() {
+    const item = choices[Number(chooser.value)];
+    const loops = rings(item?.loops);
+    const referencePaths = array(item?.paths);
+    const points = [...site.flat(), ...loops.flat(), ...referencePaths.flat().filter(xy)];
+    const svg = chart("water-map", "대지와 선택한 수계의 북쪽 기준 평면 위치", 760, 370);
+    if (points.length) {
+      const map = projection(760, 370, bounds(points, 12), 25);
+      shape(svg, site, map, {fill:"#618f82", "fill-rule":"evenodd", stroke:"#b6e2d6", "stroke-width":2});
+      shape(svg, loops, map, {fill: item?.status === "candidate" ? "#f2c988" : "#61a6c7", "fill-opacity":.72, "fill-rule":"evenodd"});
+      paths(svg, item?.shore, map, {stroke: item?.status === "candidate" ? "#ffe7bc" : "#c9efff", "stroke-width":2});
+      paths(svg, item?.clip, map, {stroke:"#c9efff", "stroke-width":2, "stroke-dasharray":"6 5"});
+      paths(svg, referencePaths, map, {stroke:"#ffd198", "stroke-width":2});
+      mapLabel(svg, 748, 29, "↑ 북", "map-label map-label-strong", {"text-anchor":"end"});
+    }
+    if (!item) {
+      mapLabel(svg, 380, 184, "표시할 수계 형상 기록이 없습니다.", "map-label map-label-strong", {"text-anchor":"middle"});
+      facts("water-facts", [["형상 상태", "수계 입력과 보류 항목에서 조회 결과를 확인하세요."]]);
+      return;
+    }
+    facts("water-facts", [
+      ["범위 ID", text(item.id), "mono"],
+      ["출처", text(item.source)],
+      ["판정", decision(item)],
+      ["물가 형상", item.shoreOutput ? "출력" : "출력 없음"],
+      ["표고 EL", meters(item.heightEl), "mono"],
+      ["높이 근거", text(item.heightBasis)],
+      ["평면 면적", number(item.area) ? `${format(item.area, 2)} ㎡` : "미확인", "mono"],
+      ["섬·구멍 수", loops.length ? format(loops.length - 1) : "미확인", "mono"],
+      ["원본 ID", array(item.sourceIds).join(" · ") || "미확인", "mono"],
+      ["확인 근거", array(item.evidence).join(" · ") || "근거 기록 없음"]
+    ]);
+  }
+  chooser.addEventListener("change", renderWater);
+  renderWater();
+
+  const sources = array(hydro.sources);
+  write("water-sources-heading", `수계 입력과 보류 · 입력 ${format(sources.length)}종 · 검토 ${format(review.length)}건`);
+  if (sources.length) {
+    table(get("water-sources"), ["출처", "상태", "건수", "근거"], sources.map(row => [
+      [row.source], [waterState(row.status)], [format(row.count), "mono"],
+      [[row.reason, row.credit, row.license, row.doi].filter(Boolean).join(" · ") || "기록 없음"]
+    ]));
+  }
+  if (review.length) {
+    table(get("water-review"), ["원본 ID", "출처", "판정", "사유"], review.map(row => [
+      [row.id, "mono"], [row.source], [waterState(row.status)], [row.reason]
+    ]), "omitted");
+  }
+
+  const support = data.supports;
+  const planes = array(support?.surfaces);
+  write("support-heading", `지지면 종류와 ID · ${format(planes.length)}건`);
+  if (planes.length) {
+    table(get("supports"), ["지지면 ID", "종류", "출처", "판정", "표고 EL·사유"], planes.map(row => [
+      [row.id, "mono"], [waterName(row.kind)], [row.source], [waterState(row.status)],
+      [[number(row.heightEl) ? format(row.heightEl, 2) + " m" : "",
+        number(row.minEl) && number(row.maxEl) ? `${format(row.minEl, 2)}–${format(row.maxEl, 2)} m` : "",
+        row.reason].filter(Boolean).join(" · ")]
+    ]), "omitted");
+  } else {
+    get("supports").append(element("p", "이 모델의 지지면 ID 기록이 없습니다.", "small muted"));
+  }
+  const decisions = array(support?.decisions);
+  const request = get("support-query");
+  const filter = get("support-filter");
+  write("support-decisions-heading", `지지면 배정과 보류 · 전체 ${format(decisions.length)}건`);
+  request.disabled = filter.disabled = decisions.length === 0;
+  function renderDecisions() {
+    const query = request.value.trim().toLowerCase();
+    const selected = decisions.filter(row => (filter.value === "all" || row.status === filter.value) &&
+      [row.id, row.role, row.support, row.reason].join(" ").toLowerCase().includes(query));
+    const display = selected.slice(0, 100);
+    const target = get("support-decisions");
+    target.replaceChildren();
+    write("support-count", selected.length > display.length ?
+      `${format(selected.length)}건 중 처음 ${format(display.length)}건 표시 · 전체 기록은 도시검토.csv에 있습니다.` :
+      `${format(selected.length)}건 표시`);
+    if (display.length) {
+      table(target, ["원본 ID", "요소", "지지면 ID", "판정", "사유"], display.map(row => [
+        [row.id, "mono"], [row.role], [row.support, "mono"], [waterState(row.status)], [row.reason]
+      ]), "omitted");
+    } else {
+      target.append(element("p", "현재 조건에서 표시할 지지면 배정 기록이 없습니다.", "small muted"));
+    }
+  }
+  request.addEventListener("input", renderDecisions);
+  filter.addEventListener("change", renderDecisions);
+  renderDecisions();
+}
+
+function inputDetails(data) {
+  const warnings = array(data.warnings);
+  const notes = array(data.notes);
+  const checks = array(data.csvChecks).filter(Boolean);
+  const corrections = array(data.corrections).filter(Boolean);
+  const omitted = array(data.omitted).filter(Boolean);
+  const files = array(data.files).filter(Boolean);
+  write("warnings-heading", `경고와 근거 · 경고 ${format(warnings.length)}건`);
+  list(get("warnings"), "생성·진단 경고", warnings, "기록된 경고가 없습니다.");
+  list(get("notes"), "자료 대조와 확인 범위", notes, "추가 근거 기록이 없습니다.");
+
+  const reopen = data.reopen;
+  const reopenStatus = text(reopen?.status, "재열기 기록 미확인");
+  write("reopen-heading", `SketchUp 재열기 · ${reopenStatus}`);
+  facts("reopen-facts", [
+    ["기존 검증 상태", reopenStatus],
+    ["SketchUp 버전", text(reopen?.report?.version)],
+    ["기록에 남은 솔리드", number(reopen?.report?.solid) ? `${format(reopen.report.solid)}개` : "미확인"],
+    ["누락된 확인 파일", array(reopen?.missing).join(" · ") || (reopen ? "기록 없음" : "미확인")],
+    ["불일치 항목", array(reopen?.differences).join(" · ") || (Array.isArray(reopen?.differences) ? "없음" : "미확인")]
+  ]);
+
+  const matchCount = checks.filter(check => check.status === "일치").length;
+  write("csv-heading", `검토 CSV 대조 · ${format(matchCount)} / ${format(checks.length)}종 일치`);
+  if (checks.length) {
+    table(get("csv-checks"), ["파일", "대조 상태", "CSV 행", "모델 행", "누락 행", "추가 행"],
+      checks.map(check => [
+        [check.name], [check.status], [format(check.csvRows), "mono"], [format(check.modelRows), "mono"],
+        [format(check.missing), "mono"], [format(check.extra), "mono"]
+      ]));
+  } else {
+    get("csv-checks").append(element("p", "대조한 검토 CSV 기록이 없습니다.", "small muted"));
+  }
+
+  write("corrections-heading", `횡단보도 수동 보정 · ${format(corrections.length)}건 기록`);
+  if (corrections.length) {
+    const correctionRows = corrections.map(item => {
+      const values = item.values;
+      const ends = array(values?.ends);
+      if (values?.hide === true) return [[item.id, "mono"], ["수동 숨김"], ["생성 제외"]];
+      if (ends.length === 4 && ends.every(number)) {
+        const [a, b, c, d] = ends.map(value => format(value, 3));
+        return [[item.id, "mono"], ["양끝 지정"],
+          [`EPSG:5186 (${a} / ${b}) → (${c} / ${d}) · 폭 ${meters(values.width)}`]];
+      }
+      return [[item.id, "mono"], ["이동·회전"], [
+        `ΔX ${meters(values?.dx)} · ΔY ${meters(values?.dy)} · 회전 ${number(values?.angle) ? format(values.angle, 2) + "°" : "미확인"}`
+      ]];
+    });
+    table(get("corrections"), ["횡단보도 ID", "원래 적용된 보정", "생성 기록"], correctionRows);
+  } else {
+    get("corrections").append(element("p", "모델에 남은 수동 보정 기록이 없습니다.", "small muted"));
+  }
+
+  write("omitted-heading", `생성 제외 건물 · ${format(omitted.length)}개 기록`);
+  if (omitted.length) {
+    table(get("omitted"), ["건물 ID", "제외 사유"],
+      omitted.map(item => [[item.id, "mono"], [item.reason]]), "omitted");
+  } else {
+    get("omitted").append(element("p", "입력에 남은 제외 기록이 없습니다. 자료 자체의 완전성은 경고와 근거에서 확인할 수 있습니다.", "small muted"));
+  }
+  if (files.length) {
+    table(get("files"), ["파일", "상태", "크기", "SHA-256"], files.map(file => [
+      [file.name], [file.status], [file.sha256 && number(file.bytes) ? `${format(file.bytes)} B` : "—", "mono"], [file.sha256 || "—", "mono"]
+    ]));
+  } else {
+    get("files").append(element("p", "입력 파일 지문 기록이 없습니다.", "small muted"));
+  }
+  const origin = array(data.origin);
+  facts("input-facts", [
+    ["진단 버전", text(data.version)],
+    ["생성 일시", text(data.created)],
+    ["표고 자료", text(data.source)],
+    ["모델 반경", meters(data.radius, 0), "mono"],
+    ["로컬 원점", xy(origin) ? `EPSG:5186 E ${format(origin[0], 3)} · N ${format(origin[1], 3)} · Z ${format(origin[2], 3)} m` : "미확인", "mono"],
+    ["생성 옵션", `횡단보도 ${optionState(data.crossEnabled)} · 보도 ${optionState(data.walkEnabled)}`]
+  ]);
+}
+
+const mobilityPhases = {
+  "prior-review": "기존 양끝 경고", "width-review": "중앙·좌우 추가 경고",
+  "prior-candidate": "기존 접속 후보", missing: "자료 부족", omitted: "생성 제외"
+};
+const mobilityStates = {
+  review: "추가 검토", held: "판정 보류", kept: "현재 형상 유지", locked: "수동 보정 잠금",
+  candidate: "접속 후보", unknown: "미확인", unchanged: "변경 없음", excluded: "제외",
+  connected: "연결 후보", blocked: "연결 보류", recorded: "기존 기록"
+};
+const driveMeasures = [
+  ["landingHits", "접속 측선 확인", "개", 0],
+  ["offRoadArea", "차도 외 횡단 면적", "㎡", 2],
+  ["outsideSourceArea", "횡단 원본 외곽 밖 면적", "㎡", 2],
+  ["hardOverlapArea", "시설·건물 중첩", "㎡", 2],
+  ["crossingOverlapArea", "인접 횡단 중첩", "㎡", 2],
+  ["markOverlapArea", "노면표시 중첩", "㎡", 2],
+  ["centreGap", "중앙선 최단 이격", "m", 2],
+  ["stopGap", "정지선 최단 이격", "m", 2],
+  ["uturnGap", "회차선 최단 이격", "m", 2],
+  ["heightKnown", "높이 근거 확보", "", 0]
+];
+const endMeasures = [
+  ["centerGaps", "중앙 측선 거리"], ["walkGaps", "연속 띠의 첫 접점"], ["widths", "연속 보도 폭"],
+  ["depths", "연속 보도 길이"], ["heightDeltas", "모델 높이 차"], ["fullBandByEnd", "연속 띠 판정"]
+];
+const mobilityCriteria = {
+  width:["연속 보도 검사 폭","m"], depth:["첫 유효 구간의 최소 길이","m"], maxGap:["접속 거리 기준","m"],
+  search:["최대 탐색 거리","m"], modeledStepReview:["모델 높이 차 검토 기준","m"],
+  islandMaxArea:["교통섬 후보 최대 면적","㎡"], islandMaxSpan:["교통섬 후보 최대 길이","m"], scope:["적용 범위",""]
+};
+const mobilityState = value => Object.hasOwn(mobilityStates, value) ? mobilityStates[value] : text(value);
+const mobilityLink = id => `#mobility=${encodeURIComponent(id)}`;
+
+function mobilityMeasure(value, unit, places) {
+  if (value === true || value === false) return value ? "있음" : "미확인";
+  return number(value) ? [format(value, places), unit].filter(Boolean).join(" ") : "미확인";
+}
+
+function mobilityCards(summary) {
+  const stats = summary ?? {};
+  const metrics = [
+    ["횡단 전수목록", stats.records, `저장 모델 ${format(stats.generated)}개 · 두 검사 기록 ${format(stats.bothInspected)}개`],
+    ["기존 검토 경고", stats.auditReview, `양끝 경고 ${format(stats.priorReview)}개 · 중앙·좌우 추가 ${format(stats.sideReview)}개`],
+    ["기존 접속 후보", stats.remaining, `두 검사 기록 ${format(stats.remainingInspected)}개 · 추가 검토 ${format(stats.additional)}개`],
+    ["수동 보정 기록", stats.manual, `검토 후보 형상 ${format(stats.candidate)}개 · 생성 제외 ${format(stats.omitted)}개`]
+  ];
+  get("mobility-summary").replaceChildren(...metrics.map(([label, value, note]) => {
+    const metric = element("div", undefined, "metric");
+    const detail = element("dd");
+    detail.append(element("b", number(value) ? `${format(value)}개` : "기록 없음", "value"),
+      element("span", note, "detail"));
+    metric.append(element("dt", label), detail);
+    return metric;
+  }));
+}
+
+function mobilityDiagram(item, choice, routes) {
+  const drive = item.drive ?? {};
+  const layers = drive.layers ?? {};
+  const original = rings(drive.original?.bars);
+  const source = rings(drive.original?.sourceBars);
+  const candidate = rings(drive.candidate?.bars);
+  const baseline = array(drive.original?.ends).length ? drive.original.ends : array(item.pedestrian?.ends);
+  const alternative = array(drive.candidate?.ends);
+  const ends = (choice === "candidate" ? alternative : baseline).filter(end => xy([end.x, end.y]));
+  const routePath = route => array(route.path).filter(xy);
+  const routePaths = routes.map(routePath).filter(path => path.length > 1);
+  const anchor = xy([item.x, item.y]) ? [[item.x, item.y]] : [];
+  const context = [...[...baseline, ...alternative].map(end => [end.x, end.y]).filter(xy),
+    ...original.flat(), ...candidate.flat(), ...anchor, ...routePaths.flat()];
+  const svg = chart("mobility-map", `${text(item.id)} 횡단보도의 원본, 후보와 주변 형상`, 760, 420);
+  if (!context.length || !original.length && !candidate.length && !ends.length) {
+    mapLabel(svg, 380, 210, "원본 또는 후보의 형상 기록이 없습니다.", "map-label map-label-strong", {"text-anchor":"middle"});
+    write("mobility-map-note", "저장된 원본 판정과 제외 사유는 목록과 비교 CSV에서 확인할 수 있습니다.");
+    return;
+  }
+
+  const padding = 6;
+  const map = projection(760, 420, bounds(context, padding), 27);
+  const drawPolygons = (polygons, attrs) => {
+    for (const polygon of polygons) shape(svg, [polygon], map, attrs);
+  };
+  drawPolygons(rings(layers.roads), {fill:"#3d5651", stroke:"#70867c", "stroke-width":1});
+  shape(svg, rings(layers.walk), map, {fill:"#588a73", "fill-rule":"evenodd", stroke:"#80a28e", "stroke-width":1});
+  drawPolygons(rings(layers.hazards), {fill:"#d38e6d", "fill-opacity":.64, stroke:"#edad8c", "stroke-width":1});
+  paths(svg, layers.sourceLines, map, {stroke:"#e2a955", "stroke-width":2, "stroke-dasharray":"7 6"});
+  drawPolygons(rings(layers.generatedMarks), {fill:"#c8a978", "fill-opacity":.8});
+  if (choice !== "candidate") drawPolygons(source, {fill:"none", stroke:"#bba8ff", "stroke-width":2, "stroke-dasharray":"5 5"});
+  if (choice !== "candidate") drawPolygons(original, {fill:"#f2f8e9", stroke:"#36463e", "stroke-width":1});
+  if (choice !== "original") drawPolygons(candidate, {fill:"#57cae7", "fill-opacity":.55, stroke:"#8eeaff", "stroke-width":2.5});
+  paths(svg, routes.filter(route => route.status === "candidate").map(routePath), map,
+    {stroke:"#bde578", "stroke-width":3.5, "stroke-dasharray":"6 5"});
+  paths(svg, routes.filter(route => route.status !== "candidate").map(routePath), map,
+    {stroke:"#ffd392", "stroke-width":3.5, "stroke-dasharray":"4 8"});
+  for (const end of ends) {
+    const x = map.x(end.x);
+    const y = map.y(end.y);
+    svg.append(svgElement("circle", {cx:x, cy:y, r:6, fill:"#233e32", stroke:"#bde578", "stroke-width":2.4}));
+    mapLabel(svg, x + 10, y - 8, end.side, "map-label map-label-strong",
+      {stroke:"#18332e", "stroke-width":3, "paint-order":"stroke"});
+  }
+  const ruler = map.scale > 14 ? 5 : 10;
+  line(svg, 22, 394, 22 + ruler * map.scale, 394, {stroke:"#e5f0e9", "stroke-width":2});
+  mapLabel(svg, 22, 384, `${ruler} m`, "map-small", {stroke:"#18332e", "stroke-width":2, "paint-order":"stroke"});
+  mapLabel(svg, 741, 26, "↑ 북", "map-label map-label-strong", {"text-anchor":"end"});
+  write("mobility-map-note", ["황갈색 선과 면은 입력 검토선과 저장 노면표시입니다. A·B는 현재 표시 방식의 끝점 위치입니다.",
+    source.length ? "보라색 점선은 저장 형상과 다른 원본 경계입니다." : "",
+    routes.some(route => route.status !== "candidate") ? "주황색 점선 교통섬 경로는 통과 근거 미확인입니다." : ""
+  ].filter(Boolean).join(" "));
+}
+
+function mobilityRoads(mobility, origin) {
+  const lanes = array(mobility.laneRows).map(row => ({...row, type:"lane"}));
+  const paint = array(mobility.paintRows).map(row => ({...row, type:"paint"}));
+  const rows = [...lanes, ...paint];
+  get("mobility-driving").hidden = !rows.length;
+  if (!rows.length) return;
+  write("mobility-road-heading", `차선 간격과 노면표시 검토 · ${format(rows.length)}건`);
+  const query = get("mobility-road-query");
+  const filter = get("mobility-road-filter");
+  const previous = get("mobility-road-prev");
+  const next = get("mobility-road-next");
+  const size = 25;
+  let page = 0;
+  let visible = [];
+  function render() {
+    const base = page * size;
+    const shown = visible.slice(base, base + size);
+    const dest = get("mobility-road-list");
+    dest.replaceChildren();
+    if (shown.length) {
+      table(dest, ["구분·ID", "위치", "원본", "처리 기록", "판정·사유"], shown.map(row => [
+        [[row.type === "lane" ? "차선 간격" : text(row.role, "노면표시"), row.id].filter(Boolean).join(" · ")],
+        [coordinates(row.x, row.y, origin)], [meters(row.before), "mono"], [meters(row.after), "mono"],
+        [[mobilityState(row.status), row.reason].filter(Boolean).join(" · ")]
+      ]), "omitted");
+    }
+    write("mobility-road-count", shown.length ?
+      `${format(base + 1)}–${format(base + shown.length)} / ${format(visible.length)}건` : "일치하는 기록이 없습니다.");
+    previous.disabled = page === 0;
+    next.disabled = base + size >= visible.length;
+  }
+  function update() {
+    const keyword = query.value.trim().toLowerCase();
+    visible = rows.filter(row => (filter.value === "all" || filter.value === row.type) &&
+      [row.id, row.role, row.reason, mobilityState(row.status)].join(" ").toLowerCase().includes(keyword));
+    page = 0;
+    render();
+  }
+  query.addEventListener("input", update);
+  filter.addEventListener("change", update);
+  previous.addEventListener("click", () => { page--; render(); });
+  next.addEventListener("click", () => { page++; render(); });
+  update();
+}
+
+function mobilityReport(data) {
+  const mobility = data.mobility ?? {};
+  const summary = mobility.summary ?? {};
+  const walking = mobility.walkingTotals ?? {};
+  const rows = array(mobility.rows);
+  mobilityCards(summary);
+  write("mobility-scope", [mobility.sourceState,
+    number(summary.pending) && summary.pending ? `높이·접속·차도 근거 미확인 ${format(summary.pending)}개` : "",
+    walking.islandPairs ? `교통섬 검토 ${format(walking.islandComponents)}개 성분의 ${format(walking.islandPairs)}쌍 중 연결 후보 ${format(walking.islandCandidatePairs)}쌍` : ""
+  ].filter(Boolean).join(" · "));
+  mobilityRoads(mobility, data.origin);
+  get("mobility-empty").hidden = rows.length > 0;
+  get("mobility-content").hidden = !rows.length;
+  if (!rows.length) {
+    write("mobility-empty", data.crossEnabled === false ?
+      "횡단보도 옵션 꺼짐 상태입니다. 저장된 차선·노면표시 검토표가 있으면 이 아래에서 확인할 수 있습니다." :
+      "비교할 횡단보도 기록이 없습니다. 입력과 누락에서 저장 자료를 확인할 수 있습니다.");
+    return;
+  }
+  const keyOrder = {"prior-review":0, "width-review":1, missing:3, "prior-candidate":4, omitted:5};
+  const order = row => row.manual ? -1 : row.added && row.phase === "prior-candidate" ? 2 : keyOrder[row.phase] ?? 5;
+  const sorted = [...rows].sort((a, b) => order(a) - order(b));
+  const byId = new Map(rows.map(row => [String(row.id), row]));
+  const routes = array(mobility.links);
+  const query = get("mobility-query");
+  const filter = get("mobility-filter");
+  const chooser = get("mobility-choice");
+  const previous = get("mobility-prev");
+  const next = get("mobility-next");
+  const buttons = ["overlay","original","candidate"].map(value => [value, get(`mobility-${value}`)]);
+  let visible = [];
+  let selected;
+  let mode = "overlay";
+
+  function render() {
+    get("mobility-detail").hidden = !selected;
+    get("mobility-filter-empty").hidden = !!selected;
+    const position = visible.indexOf(selected);
+    previous.disabled = position <= 0;
+    next.disabled = position < 0 || position + 1 >= visible.length;
+    if (!selected) return;
+    const drive = selected.drive ?? {};
+    const walk = selected.pedestrian ?? {};
+    const candidate = drive.candidate;
+    const original = drive.original;
+    chooser.value = String(position);
+    write("mobility-name", text(selected.id));
+    badge("mobility-phase", text(mobilityPhases[selected.phase]), selected.phase === "prior-candidate" ? "" : "warn");
+    badge("mobility-status", selected.manual ? "수동 보정 잠금" : mobilityState(drive.status ?? walk.status),
+      selected.manual ? "high" : "neutral");
+    write("mobility-location", coordinates(selected.x, selected.y, data.origin));
+    write("mobility-reason", [selected.auditReason, selected.sourceDecision !== "생성" ? selected.sourceDecision : "",
+      walk.reason, drive.reason].filter(Boolean).join(" · ") || "사유 기록 없음");
+    get("mobility-to-cross").disabled = selected.auditLevel === null || selected.auditLevel === undefined;
+    for (const [value, button] of buttons) {
+      button.disabled = value !== "original" && !candidate;
+      button.setAttribute("aria-pressed", String(value === mode));
+    }
+    const related = routes.filter(row => row.fromId === selected.id || row.toId === selected.id);
+    mobilityDiagram(selected, mode, related);
+    const shift = array(candidate?.shift);
+    write("mobility-compare-note", candidate ?
+      [candidate.reason, xy(shift) ? `이동 ΔX ${meters(shift[0])} · ΔY ${meters(shift[1])}` : ""].filter(Boolean).join(" · ") :
+      "이 사례에 별도 후보 형상이 없습니다.");
+    const measures = get("mobility-measures");
+    measures.replaceChildren();
+    table(measures, ["측정 항목", "저장 원본", "검토 후보"], driveMeasures.map(([key, label, unit, places]) => [
+      [label], [mobilityMeasure(original?.metrics?.[key], unit, places), "mono"],
+      [candidate ? mobilityMeasure(candidate.metrics?.[key], unit, places) : "—", "mono"]
+    ]));
+    table(measures, ["양끝 측정 항목", "저장 원본", "검토 후보"], ["A", "B"].flatMap((side, index) =>
+      endMeasures.map(([key, label]) => {
+        const unit = key === "fullBandByEnd" ? "" : "m";
+        const measured = value => key === "fullBandByEnd" && typeof value === "boolean" ?
+          value ? "검사 범위 충족" : "미충족 또는 미확인" : mobilityMeasure(value, unit, 2);
+        return [
+          [`${side}끝 · ${label}`], [measured(original?.metrics?.[key]?.[index]), "mono"],
+          [candidate ? measured(candidate.metrics?.[key]?.[index]) : "—", "mono"]
+        ];
+      })));
+    const findings = get("mobility-findings");
+    const checked = element("div");
+    const sources = element("div");
+    list(checked, "수치로 확인한 주행 검토", array(drive.findings), "설정된 검토 조건을 넘은 수치가 기록되지 않았습니다.");
+    list(sources, "출처와 자료 상태", array(drive.sourceFindings), "별도 근거 기록 없음");
+    findings.replaceChildren(checked, sources);
+
+    const ends = get("mobility-ends");
+    ends.replaceChildren();
+    if (array(walk.ends).length) {
+      table(ends, ["끝·위치", "보행 판정", "거리 / 폭 / 길이", "지지면·높이 차", "근거와 장애물"], walk.ends.map(end => [
+        [`${end.side}끝 · ${coordinates(end.x, end.y, data.origin)}`],
+        [mobilityState(end.status)],
+        [`접속 ${meters(end.gap)} · 폭 ${meters(end.width)} · 길이 ${meters(end.depth)}`],
+        [`${text(end.support)} · 높이 차 ${meters(end.heightDelta)}`],
+        [[end.reason, end.evidence, ...array(end.obstacles).map(obstacle =>
+          typeof obstacle === "string" ? obstacle : [obstacle.id, obstacle.role ?? obstacle.kind, obstacle.reason].filter(Boolean).join(" · ")
+        )].filter(Boolean).join(" · ") || "미확인"]
+      ]));
+    } else {
+      ends.append(element("p", "보행 끝점 기록이 없습니다.", "small muted"));
+    }
+    const islandList = get("mobility-islands");
+    islandList.replaceChildren();
+    write("mobility-island-heading", `교통섬 비교 ${format(related.length)}쌍 · 연결 후보 ${format(related.filter(route => route.status === "candidate").length)}쌍`);
+    if (related.length) {
+      const items = element("ul", undefined, "small");
+      for (const route of related) {
+        const forwards = route.fromId === selected.id;
+        const id = forwards ? route.toId : route.fromId;
+        const side = forwards ? route.toSide : route.fromSide;
+        const li = element("li");
+        const link = element("a", `${text(id)} ${text(side, "")}끝`);
+        link.href = mobilityLink(id);
+        const details = [mobilityState(route.status), meters(route.distance), route.reason,
+          number(route.componentArea) ? `보도 성분 ${format(route.componentArea, 1)} ㎡` : "",
+          number(route.componentEnds) ? `횡단 접점 ${format(route.componentEnds)}개` : "",
+          route.straightBand === true ? "직선 연속 띠 확보" : route.straightBand === false ? "직선 연속 띠 미확인" : "",
+          route.heightContinuity === true ? "모델 표고 연속" : route.heightContinuity === false ? "모델 표고 연속 미확인" : "",
+          ...array(route.islandEvidence), ...array(route.obstacles).map(obstacle =>
+            typeof obstacle === "string" ? obstacle : [obstacle.id, obstacle.reason].filter(Boolean).join(" · "))
+        ].filter(Boolean);
+        li.append(link, document.createTextNode(` · ${details.join(" · ")}`));
+        items.append(li);
+      }
+      islandList.append(items);
+    } else {
+      islandList.append(element("p", "다른 횡단과 같은 섬에서 이어지는 경로 기록이 없습니다.", "small muted"));
+    }
+    const manual = selected.manual;
+    const correction = manual ? manual.hide ? "수동 숨김" : array(manual.ends).length ?
+      "사용자가 양끝을 지정함" :
+      `이동 ΔX ${meters(manual.dx)} · ΔY ${meters(manual.dy)} · 회전 ${number(manual.angle) ? format(manual.angle, 2) + "°" : "미확인"}` :
+      "이 ID에 저장된 수동 보정 기록 없음";
+    facts("mobility-facts", [
+      ["수동 보정", correction], ["기존 기록", text(selected.auditReason ?? selected.sourceDecision)],
+      ...Object.entries(mobilityCriteria).filter(([key]) => Object.hasOwn(mobility.criteria ?? {}, key)).map(([key, [label, unit]]) => [
+        label, number(mobility.criteria[key]) ? mobilityMeasure(mobility.criteria[key], unit, 2) : text(mobility.criteria[key])
+      ])
+    ]);
+  }
+
+  function choose(row) {
+    selected = row;
+    mode = row?.drive?.candidate ? "overlay" : "original";
+    render();
+  }
+  function update(prefer = selected) {
+    const keyword = query.value.trim().toLowerCase();
+    visible = sorted.filter(row => {
+      const modes = {
+        all:true, prior:row.phase === "prior-review", added:row.phase === "width-review" || row.added,
+        manual:!!row.manual, proposal:!!row.drive?.candidate, rest:row.phase === "prior-candidate",
+        missing:row.pending || row.phase === "missing" || row.phase === "omitted"
+      };
+      return modes[filter.value] && [row.id, mobilityPhases[row.phase], row.auditReason, row.sourceDecision, row.drive?.reason,
+        row.pedestrian?.reason, ...array(row.drive?.findings), ...array(row.drive?.sourceFindings)].join(" ").toLowerCase().includes(keyword);
+    });
+    chooser.replaceChildren(...visible.map((row, index) => {
+      const flag = row.manual ? " · 수동 보정" : row.added ? " · 추가 검토" : "";
+      const option = element("option", `${text(row.id)} · ${text(mobilityPhases[row.phase])}${flag}`);
+      option.value = String(index);
+      return option;
+    }));
+    chooser.disabled = !visible.length;
+    write("mobility-count", `표시 ${format(visible.length)}개 / 횡단 전수목록 ${format(rows.length)}개`);
+    choose(visible.includes(prefer) ? prefer : visible[0]);
+  }
+
+  function openFromHash() {
+    if (!location.hash.startsWith("#mobility=")) return;
+    let id;
+    try { id = decodeURIComponent(location.hash.slice(10)); } catch { return; }
+    const row = byId.get(id);
+    if (!row) return;
+    filter.value = "all";
+    query.value = "";
+    update(row);
+    get("mobility-detail").scrollIntoView();
+  }
+
+  query.addEventListener("input", () => update());
+  filter.addEventListener("change", () => update());
+  chooser.addEventListener("change", () => choose(visible[Number(chooser.value)]));
+  previous.addEventListener("click", () => choose(visible[visible.indexOf(selected) - 1]));
+  next.addEventListener("click", () => choose(visible[visible.indexOf(selected) + 1]));
+  for (const [value, button] of buttons) button.addEventListener("click", () => {mode = value; render();});
+  get("mobility-to-cross").addEventListener("click", () => {
+    const crossQuery = get("cross-query");
+    get("cross-filter").value = "all";
+    crossQuery.value = String(selected.id);
+    crossQuery.dispatchEvent(new Event("input"));
+    location.hash = "crosswalks";
+  });
+  window.addEventListener("hashchange", openFromHash);
+  update();
+  requestAnimationFrame(openFromHash);
+}
+
+const autoModes = {observe:"관찰 · 제안만", apply:"선택 규칙 적용 시험", rollback:"자동 보정 원복"};
+const autoStates = {
+  observed:"관찰 완료", applied:"적용·검증 완료", fell_back:"보정 전 결과로 복귀",
+  rolled_back:"새 원복본 생성", failed:"검증 실패", held:"보류", eligible:"제안만",
+  demoted:"제안 전용", rejected:"적용 보류", proposed:"제안만", no_change:"적용 대상 없음",
+  unchanged:"적용 대상 없음"
+};
+const autoRuleLabel = rule => rule === "duplicate_derived_paint" ? "같은 표현의 중복 도색 면 정리" : text(rule);
+const autoState = value => Object.hasOwn(autoStates,value) ? autoStates[value] : text(value);
+
+function autoShape(before, after, origin, status, evidence) {
+  const width = 465;
+  const height = 275;
+  const points = [...before.flat(), ...after.flat()];
+  const compare = points.length ? projection(width, height, bounds(points, .12), 32) : null;
+  for (const [index, loops] of [before, after].entries()) {
+    const svg = chart(index ? "auto-after" : "auto-before", index ? "보정 후 유지 면" : "보정 전 중복 면 위치", width, height);
+    if (!compare || !loops.length) {
+      mapLabel(svg, width / 2, height / 2, "표시할 형상 기록 없음", "map-label", {"text-anchor":"middle"});
+      continue;
+    }
+    const {x, y} = compare;
+    for (let gx = 30; gx < width; gx += 28) line(svg, gx, 22, gx, height - 24, {stroke:"#36584e", "stroke-width":1});
+    for (let gy = 30; gy < height; gy += 28) line(svg, 25, gy, width - 25, gy, {stroke:"#36584e", "stroke-width":1});
+    shape(svg, loops, compare, {fill: index ? "#64c6a9" : "#dbad78", stroke:index ? "#a6eed7" : "#ffe4bd",
+      "fill-opacity":.65, "stroke-width":2, "fill-rule":"evenodd"});
+    if (xy([evidence.x,evidence.y])) {
+      svg.append(svgElement("circle",{cx:x(evidence.x),cy:y(evidence.y),r:4,fill:"#fff4d9"}));
+    }
+    mapLabel(svg, width - 10, 25, "↑ 북", "map-label", {"text-anchor":"end"});
+    if (number(origin?.[0])) {
+      const scale = compare.scale > 120 ? .25 : .5;
+      line(svg, 24, height - 22, 24 + compare.scale * scale, height - 22, {stroke:"#e5f0e9", "stroke-width":2});
+      mapLabel(svg, 24, height - 29, meters(scale), "map-small", {stroke:"#18332e","stroke-width":2,"paint-order":"stroke"});
+    }
+  }
+  write("auto-after-label", status === "applied" ? "검증을 통과한 유지 면" :
+    status === "held" ? "자료 부족 또는 보호 범위로 보류" : "비교용 유지 면 · 검토 후보");
+}
+
+function automaticReport(data) {
+  const audit = data.automaticCorrection;
+  const proposalCount = data.mobility?.summary?.candidate;
+  if (number(proposalCount) && proposalCount > 0) {
+    const link = element("a", `횡단보도 이동 제안 ${format(proposalCount)}건 보기`);
+    link.href = "#mobility";
+    link.addEventListener("click", () => {
+      const filter = get("mobility-filter");
+      filter.value = "proposal";
+      filter.dispatchEvent(new Event("change"));
+    });
+    get("auto-crossing-proposals").append(document.createTextNode("횡단 위치 변경은 보행과 주행에서 제안으로 확인합니다. "), link);
+  }
+  if (!audit) {
+    badge("auto-status","실행 이력 없음","neutral");
+    write("auto-mode","이 결과에 기록된 자동 보정 이력이 없습니다. 기존 보행·주행 제안은 해당 섹션에서 확인할 수 있습니다.");
+    return;
+  }
+
+  const mode = Object.hasOwn(autoModes,audit.mode) ? autoModes[audit.mode] : text(audit.mode);
+  const demoted = array(audit.demoted);
+  const applied = array(audit.applied);
+  const requested = array(audit.requested);
+  const items = array(audit.items);
+  const auditState = autoState(audit.status);
+  const altered = array(audit.mismatched);
+  const stateFor = item => item.status !== "held" && (demoted.includes(item.rule) ||
+    (audit.status === "fell_back" || audit.status === "failed") && item.status === "applied") ? "demoted" : item.status;
+  badge("auto-status",auditState,audit.status === "applied" || audit.status === "observed" ? "" : "warn");
+  write("auto-mode", [mode, auditState, demoted.length ? `검증 실패로 제안 전용인 규칙 ${demoted.map(autoRuleLabel).join(" · ")}` : "",
+    audit.mode === "apply" && audit.status === "observed" && !demoted.length ? "이 실행은 적용으로 확정된 형상이 없습니다." : ""]
+    .filter(Boolean).join(" · "));
+  get("auto-body").hidden = false;
+  get("auto-metrics").replaceChildren(...[
+    ["허용 규칙", requested.length, `적용한 규칙 ${format(applied.length)}개`],
+    ["적용 항목", items.filter(item => stateFor(item) === "applied").length, "검증을 마친 파생 형상 정리"],
+    ["제안·보류", items.filter(item => stateFor(item) !== "applied").length, `제안 전용 전환 규칙 ${format(demoted.length)}개`],
+    ["수동 보정 기록", audit.lockCount, "잠금과 원본은 검증에서 대조"]
+  ].map(([label,value,detail]) => {
+    const card = element("div", undefined, "metric");
+    const dd = element("dd");
+    dd.append(element("b",number(value) ? `${format(value)}건` : "미확인","value"),element("span",detail,"detail"));
+    card.append(element("dt",label), dd);
+    return card;
+  }));
+
+  const rules = new Set([...requested, ...applied, ...demoted, ...items.map(item => item.rule)].filter(Boolean));
+  rules.add("duplicate_derived_paint");
+  table(get("auto-rules-table"), ["규칙","이번 실행 허용","처리","근거 기록"], [...rules].map(rule => [
+    [autoRuleLabel(rule)], [requested.includes(rule) ? "허용함" : "관찰 대상"],
+    [demoted.includes(rule) ? "검증 실패 · 제안 전용" : applied.includes(rule) ? "적용·검증" : "제안 또는 보류"],
+    [`${format(items.filter(item => item.rule === rule).length)}건`]
+  ]));
+  const checks = array(audit.checks);
+  if (checks.length) {
+    table(get("auto-checks"), ["검증 항목","결과","근거"], checks.map(check => [
+      [check.name], [check.ok === true ? "통과" : check.ok === false ? "실패" : "미확인"],
+      [check.detail && typeof check.detail === "object" ? JSON.stringify(check.detail) : text(check.detail)]
+    ]));
+  } else {
+    get("auto-checks").append(element("p","기록된 적용 후 재검사 항목이 없습니다.","small muted"));
+  }
+  const validation = audit.validation ?? {};
+  facts("auto-qa", [
+    ["잠금 변경", number(validation.changedLocks) ? `${format(validation.changedLocks)}건` : "검사 결과 미기록"],
+    ["필수 누락 증가", number(validation.newMissing) ? `${format(validation.newMissing)}건` : "검사 결과 미기록"],
+    ["새 중대 충돌", number(validation.newHardConflicts) ? `${format(validation.newHardConflicts)}건` : "검사 결과 미기록"],
+    ["파생 형상 근거", text(validation.proof)]
+  ]);
+  write("auto-rollback", audit.rollbackAvailable ?
+    "이 결과가 현재 작업본의 최신 완료 모델이면 ④에서 ‘직전 자동 보정 원복’을 눌러 새 원복본을 생성할 수 있습니다." :
+    altered.length ? "자동 보정 검증 당시와 다른 파일이 있어 이 결과를 원복에 사용할 수 없습니다." :
+    "이 기록에는 현재 사용할 수 있는 원복 항목이 없습니다.");
+  facts("auto-proof", [
+    ["원복의 기준 결과",text(audit.sourceRun),"mono"],
+    ["보정 전 입력 지문",text(audit.sourceHash),"mono"],["저장 입력 지문",text(audit.modelHash),"mono"],
+    ["검증 이후 달라진 파일",altered.join(" · ") || "기록 없음"],["실행 경고",array(audit.notes).join(" · ") || "기록 없음"]
+  ]);
+  if ([audit.beforeImage,audit.afterImage].every(value => typeof value === "string" && /^[A-Za-z0-9+/]+={0,2}$/.test(value))) {
+    get("auto-frame-check").hidden = false;
+    const labels = array(audit.frameLabels);
+    get("auto-frames").replaceChildren(...[[audit.beforeImage,text(labels[0],"보정 전")],[audit.afterImage,text(labels[1],"저장 결과")]].map(([value,label]) => {
+      const box = element("figure");
+      const image = element("img");
+      image.src = `data:image/jpeg;base64,${value}`;
+      image.alt = `같은 시점의 ${label} 모델`;
+      box.append(image,element("figcaption",label,"small muted"));
+      return box;
+    }));
+  }
+  const query = get("auto-query");
+  const filter = get("auto-filter");
+  const chooser = get("auto-choice");
+  let visible = [];
+  let current;
+  filter.disabled = query.disabled = !items.length;
+  function select(item) {
+    current = item;
+    get("auto-selected").hidden = !item;
+    get("auto-empty").hidden = !!item;
+    if (!item) {
+      write("auto-empty",items.length ? "현재 조건에 해당하는 보정 기록이 없습니다." : "이 실행에는 위치를 표시할 보정 항목이 없습니다.");
+      return;
+    }
+    chooser.value = String(visible.indexOf(item));
+    const status = stateFor(item);
+    const evidence = item.evidence ?? {};
+    write("auto-name",text(item.id));
+    badge("auto-item-status",autoState(status),status === "applied" ? "" : "warn");
+    write("auto-item-reason",text(item.reason));
+    write("auto-item-location",coordinates(item.x ?? evidence.x,item.y ?? evidence.y,data.origin));
+    facts("auto-item-facts", [
+      ["규칙",autoRuleLabel(item.rule)],["지지면",evidence.support === "ground" ? "지상 지형" : text(evidence.support)],
+      ["중복 면 수",number(evidence.duplicatesBefore) ? status === "held" ? `보정 전 ${format(evidence.duplicatesBefore)}개` :
+        `${format(evidence.duplicatesBefore)}개 → ${format(evidence.duplicatesAfter)}개` : "기록 없음"],
+      ["면적 변화",status !== "held" && number(evidence.affectedAreaM2) ? `${format(evidence.affectedAreaM2, 4)} ㎡` : "미확인"],
+      ["정점 이동",status === "held" ? "미확인" : meters(evidence.vertexDeltaM, 4)],["검사 근거",text(evidence.scope)],
+      ["원본 도색 지문",text(item.sourceFingerprint),"mono"]
+    ]);
+    autoShape(rings(evidence.beforeRings),status === "held" ? [] : rings(evidence.afterRings),data.origin,status,evidence);
+  }
+  function update() {
+    const keyword = query.value.trim().toLowerCase();
+    visible = items.filter(item => {
+      const status = stateFor(item);
+      const match = filter.value === "all" || filter.value === status || (filter.value === "held" && status === "demoted");
+      return match && [item.id,autoRuleLabel(item.rule),item.reason,autoState(status)].join(" ").toLowerCase().includes(keyword);
+    });
+    chooser.replaceChildren(...visible.map((item,index) => {
+      const option = element("option",`${text(item.id)} · ${autoState(stateFor(item))}`);
+      option.value = String(index);
+      return option;
+    }));
+    chooser.disabled = !visible.length;
+    write("auto-count",`표시 ${format(visible.length)}건 / 전체 ${format(items.length)}건`);
+    select(visible.includes(current) ? current : visible[0]);
+  }
+  query.addEventListener("input",update);
+  filter.addEventListener("change",update);
+  chooser.addEventListener("change",() => select(visible[Number(chooser.value)]));
+  update();
+}
+
+const costModes = {balanced:"균형",full:"전체 상세"};
+const packStatus = {compacted:"압축 완료",no_saving:"추가 절감 없음",unsupported:"형식 검토 보류",
+  invalid_or_unavailable:"검증 또는 읽기 실패"};
+const costKinds = {lights:"가로등",street_trees:"가로수",park_trees:"공원 수목",walk_rule:"폭원 추정 보도",
+  walk_hd:"정밀 보도", walk_edge:"보도 경계",mark_rule:"규칙 도색",mark_hd:"정밀 노면표시"};
+const costMetrics = [
+  ["bytes","SKP 본체","B",0], ["definitionFaces","정의별 면","개",0], ["definitionEdges","정의별 선","개",0],
+  ["expandedFaces","배치 전개 면","개",0], ["expandedEdges","배치 전개 선","개",0],
+  ["buildSeconds","생성·저장","초",2], ["reopenSeconds","재열기 검사","초",2]
+];
+const costMode = value => Object.hasOwn(costModes,value) ? costModes[value] : text(value);
+const costKind = value => Object.hasOwn(costKinds,value) ? costKinds[value] : text(value);
+const costValue = (value, unit, places = 0) => number(value) ? `${format(value,places)} ${unit}` : "미측정";
+
+function costMap(site, tiles, selected, size, positions) {
+  const svg = chart("cost-map","대지와 타일의 예상 전개 면 분포",760,390);
+  const points = [...site.flat(), ...tiles.map(row => [row.x,row.y]).filter(xy)];
+  if (!points.length) {
+    mapLabel(svg,380,195,"표시할 타일 위치가 없습니다.","map-label map-label-strong",{"text-anchor":"middle"});
+    return;
+  }
+  const margin = number(size) && size > 0 ? size * .67 : 20;
+  const map = projection(760,390,bounds(points,margin),25);
+  for (const tile of tiles) {
+    if (!xy([tile.x,tile.y])) continue;
+    const fill = tile.overBudget ? "#e2a45e" : tile.savedFaces > 0 ? "#70c6a9" : "#526f66";
+    const stroke = tile === selected ? "#eef7e8" : "#38544c";
+    if (number(size) && size > 0) {
+      svg.append(svgElement("rect",{x:map.x(tile.x-size/2),y:map.y(tile.y+size/2),
+        width:size*map.scale,height:size*map.scale,fill,"fill-opacity":tile === selected ? .74 : .42,
+        stroke,"stroke-width":tile === selected ? 2.3 : 1}));
+    } else {
+      svg.append(svgElement("circle",{cx:map.x(tile.x),cy:map.y(tile.y),r:tile === selected ? 7 : 4,fill,stroke}));
+    }
+  }
+  for (const placement of positions) {
+    if (xy([placement.x,placement.y])) {
+      svg.append(svgElement("circle", {cx:map.x(placement.x),cy:map.y(placement.y),r:2.2,
+        fill:placement.status === "lightweight" ? "#c9ffe7" : "#fff0d4"}));
+    }
+  }
+  shape(svg,site,map,{fill:"#697f73","fill-opacity":.36,stroke:"#d8f6e4","stroke-width":2,"fill-rule":"evenodd"});
+  mapLabel(svg,740,26,"↑ 북","map-label map-label-strong",{"text-anchor":"end"});
+}
+
+function costReport(data) {
+  const cost = data.cost;
+  if (!cost) {
+    badge("cost-mode","실측 기록 없음","neutral");
+    write("cost-scope","이 생성 결과에는 상세·균형 표현 비용 검증 기록이 없습니다.");
+    return;
+  }
+  get("cost-content").hidden = false;
+  const fallback = cost.status === "fell_back" || cost.usedMode === "full" && cost.mode === "balanced";
+  const compared = cost.status === "verified" && cost.usedMode === "balanced";
+  const metrics = cost.metrics ?? {};
+  const full = metrics.full ?? {};
+  const final = metrics.result ?? {};
+  const candidate = metrics.candidate;
+  badge("cost-mode",`요청 ${costMode(cost.mode)} · 저장 ${costMode(cost.usedMode)}`, fallback ? "warn" : "neutral");
+  const difference = key => compared && number(full[key]) && full[key] > 0 && number(final[key]) ?
+    (1 - final[key] / full[key]) * 100 : null;
+  get("cost-summary").replaceChildren(...costMetrics.filter(([key]) =>
+    ["bytes","expandedFaces","expandedEdges","reopenSeconds"].includes(key)).map(([key,label,unit,places]) => {
+    const card = element("div",undefined,"metric");
+    const dd = element("dd");
+    const change = difference(key);
+    dd.append(element("b",costValue(final[key],unit,places),"value"),element("span",
+      number(change) ? `상세 대비 ${format(Math.abs(change),1)}% ${change > 0 ? "감소" : change < 0 ? "증가" : "변화 없음"}` :
+        "저장 결과 기준","detail"));
+    card.append(element("dt",label),dd);
+    return card;
+  }));
+  write("cost-scope",[
+    fallback ? "균형 후보의 저장 또는 검증 조건이 충족되지 않아 검증한 전체 상세를 유지했습니다." :
+      compared ? "같은 입력의 전체 상세와 최종 균형 SKP를 저장하고 다시 열어 비교했습니다." :
+        "현재 결과의 저장·재열기 기록입니다.",
+    "타일과 거리대의 면 수는 계획의 예상값입니다. 회전 프레임 시간은 별도 계측 항목입니다.",
+    cost.measuredFileChanged ? "현재 SKP 파일과 비용 검증 당시 파일이 달라 이전 실측을 표시합니다." : ""
+  ].filter(Boolean).join(" "));
+
+  const headers = ["계측 항목","전체 상세","저장 결과",...(fallback && candidate ? ["보류 후보"] : [])];
+  table(get("cost-measured"), headers, costMetrics.map(([key,label,unit,places]) => [
+    [label],[costValue(full[key],unit,places),"mono"],[costValue(final[key],unit,places),"mono"],
+    ...(fallback && candidate ? [[costValue(candidate[key],unit,places),"mono"]] : [])
+  ]));
+  const target = cost.targets ?? {};
+  const targetText = key => {
+    const goal = target[key];
+    const change = difference(key);
+    if (!number(goal)) return "목표 미기록";
+    if (!number(change)) return `목표 ${format(goal)}% · 동일 조건 비교값 없음`;
+    return `목표 ${format(goal)}% · 측정 감소율 ${format(change,2)}% · ${change >= goal ? "도달" : "미달"}`;
+  };
+  const pack = final.pack;
+  facts("cost-targets",[
+    ["SKP 저장 용량 목표",targetText("bytes")],["전개 면 목표",targetText("expandedFaces")],
+    ["SKP 내부 압축",pack ? `${packStatus[pack.status] ?? text(pack.status)} · ${costValue(pack.saved,"B")} 절감 기록` : "별도 기록 없음"],
+    ["회전 프레임",text(cost.benchmark?.orbit ?? cost.benchmark?.viewport,"미측정")],
+    ["검증 경고",array(cost.warnings).join(" · ") || "기록 없음"]
+  ]);
+  if (array(cost.checks).length) {
+    table(get("cost-checks"), ["검사","결과","근거"], cost.checks.map(row => [
+      [row.name],[row.ok === true ? "통과" : row.ok === false ? "보류" : "미확인"],[row.detail]
+    ]));
+  }
+  const files = cost.fileCosts ?? {};
+  const materials = files.materials;
+  table(get("cost-files"), ["범위","바이트","설명"], [
+    [["현재 대지모델.skp"],[costValue(files.skpBytes,"B"),"mono"],["SKP에 들어 있는 재질·영상 포함"]],
+    [["내장 재질 압축"],[costValue(materials?.packedBytes,"B"),"mono"],["SKP 내부 materials 엔트리의 압축 본문 합계 · 본체 용량에 포함"]],
+    [["내장 재질 압축 해제"],[costValue(materials?.unpackedBytes,"B"),"mono"],["같은 엔트리의 압축 해제 합계 · 저장 크기와 별개"]],
+    [["부속 파일"],[costValue(files.auxiliary?.bytes,"B"),"mono"],[`이 결과 폴더 ${format(files.auxiliary?.count)}개 · 계획 사본과 별도 자료 포함`]],
+    [["검토·검증 파일"],[costValue(files.review?.bytes,"B"),"mono"],[`이 결과 폴더 ${format(files.review?.count)}개`]],
+    [["검증·미리보기 이미지"],[costValue(files.previews?.bytes,"B"),"mono"],[`이 결과 폴더 ${format(files.previews?.count)}개`]]
+  ]);
+
+  const planning = cost.planning ?? {};
+  const summary = planning.summary ?? {};
+  const size = planning.tileSize;
+  const site = rings(data.site);
+  const tiles = array(planning.tiles);
+  const positions = array(planning.placements);
+  const filter = get("cost-filter");
+  const chooser = get("cost-tile");
+  const placementFilter = get("cost-placement-filter");
+  const previous = get("cost-placement-prev");
+  const next = get("cost-placement-next");
+  filter.disabled = tiles.length === 0;
+  placementFilter.disabled = positions.length === 0;
+  let visible = [];
+  let selected;
+  let page = 0;
+  const pageSize = 15;
+  const within = (item,tile) => (
+    number(size) && size > 0 && xy([tile.x,tile.y]) && xy([item.x,item.y]) &&
+    item.x >= tile.x - size/2 && item.x < tile.x + size/2 && item.y >= tile.y - size/2 && item.y < tile.y + size/2
+  );
+
+  function render() {
+    chooser.value = String(visible.indexOf(selected));
+    const scope = selected ? positions.filter(item => within(item,selected)) : [];
+    costMap(site,visible,selected,size,scope);
+    const tile = selected ?? {};
+    facts("cost-tile-facts", [
+      ["타일 ID",text(tile.id,"기록 없음"),"mono"],["중심 위치",coordinates(tile.x,tile.y,data.origin)],
+      ["예상 전개 면",number(tile.beforeFaces) && number(tile.afterFaces) ?
+        `${format(tile.beforeFaces)} → ${format(tile.afterFaces)}면` : "미기록","mono"],
+      ["보호 면과 예산",number(tile.budgetFaces) ? `보호 ${format(tile.protectedFaces)}면 · 예산 ${format(tile.budgetFaces)}면` : "미기록"],
+      ["예산 상태",tile.overBudget === true ? "보호 조건을 유지한 상태에서 초과" : tile.overBudget === false ? "예상 예산 범위" : "미확인"]
+    ]);
+    write("cost-map-note",planning.summary ?
+      [`계획 추정 전개 면 ${format(summary.beforeFaces)} → ${format(summary.afterFaces)}면`,
+        number(summary.repeatedPlacements) ? `반복물 조정 ${format(summary.repeatedPlacements)}개` : "",
+        number(summary.mergedPairs) ? `보도·도색 합침 ${format(summary.mergedPairs)}쌍` : ""].filter(Boolean).join(" · ") :
+      "이 결과에는 타일별 예상이 기록되지 않았습니다.");
+    const shown = scope.filter(item => placementFilter.value === "all" || item.status === placementFilter.value);
+    const from = page * pageSize;
+    const dataTable = get("cost-placements");
+    dataTable.replaceChildren();
+    if (shown.length) {
+      table(dataTable,["대상","위치·거리","예상 전개 면","조정·보호 근거"],shown.slice(from,from+pageSize).map(item => [
+        [`${costKind(item.kind)} · ${text(item.id)}`],
+        [`${coordinates(item.x,item.y,data.origin)} · 대지 ${meters(item.distance)}`],
+        [`${format(item.beforeFaces)} → ${format(item.afterFaces)}`,"mono"],
+        [`${item.status === "lightweight" ? "원거리 표현 조정" : "상세 유지"} · ${text(item.reason)}`]
+      ]));
+    }
+    write("cost-placement-count",shown.length ?
+      `${format(from+1)}–${format(Math.min(from+pageSize,shown.length))} / ${format(shown.length)}개` :
+      cost.locationStatus === "unavailable" ? "이 결과에서 위치별 조정 내역을 확인할 수 없습니다." :
+        "이 타일과 조건에 맞는 위치 기록이 없습니다.");
+    previous.disabled = page <= 0;
+    next.disabled = from + pageSize >= shown.length;
+  }
+  function update() {
+    visible = tiles.filter(row => filter.value === "all" || (filter.value === "over" ? row.overBudget : row.savedFaces > 0));
+    chooser.replaceChildren(...visible.map((row,index) => {
+      const option = element("option",`${text(row.id)} · ${format(row.afterFaces)}면 · ${row.overBudget ? "예산 초과" : "예상 범위"}`);
+      option.value = String(index);
+      return option;
+    }));
+    chooser.disabled = visible.length === 0;
+    selected = visible.includes(selected) ? selected : visible.find(row => row.overBudget) ?? visible[0];
+    page = 0;
+    render();
+  }
+  filter.addEventListener("change",update);
+  chooser.addEventListener("change",()=> {selected = visible[Number(chooser.value)];page = 0;render();});
+  placementFilter.addEventListener("change",()=> {page = 0;render();});
+  previous.addEventListener("click",()=> {page--;render();});
+  next.addEventListener("click",()=> {page++;render();});
+  update();
+  write("cost-placements-heading", cost.locationStatus === "reconstructed" ?
+    "원거리 조정·상세 유지 위치 · 저장 모델로 재산정" : "타일의 원거리 조정과 상세 유지");
+  write("cost-band-note", cost.bandStatus === "reconstructed" ?
+    "현재 비용 집계 방식으로 재산정한 이전 결과의 거리대 추정입니다. 타일 표의 기존 예상 총량은 당시 기록을 사용합니다." :
+    cost.bandStatus === "unavailable" ? "이 결과의 거리대별 예상 기록은 확인되지 않았습니다." : "");
+  if (array(planning.distanceBands).length) {
+    table(get("cost-bands"),["대지 경계에서 거리","전체 상세 예상","균형 예상","절감 면"],planning.distanceBands.map(row => [
+      [row.label],[format(row.beforeFaces),"mono"],[format(row.afterFaces),"mono"],[format(row.savedFaces),"mono"]
+    ]));
+  }
+  const reasons = Object.entries(summary.protectionReasons ?? {});
+  list(get("cost-protected"),"대지·보행 연결·지지면·실루엣의 보호 근거",
+    reasons.map(([reason,count])=>`${reason} · ${format(count)}개`),"이 저장 결과에 세부 보호 사유 집계가 없습니다.");
+}
+
+function initialize(data) {
+  const crossings = array(data.crossings).filter(Boolean).sort((a, b) =>
+    levels[reviewLevel(a)].order - levels[reviewLevel(b)].order ||
+    Number(hasChange(b)) - Number(hasChange(a)));
+  const distance = item => number(item.distance) ? item.distance : Number.MAX_VALUE;
+  const buildings = array(data.buildings).filter(Boolean).sort((a, b) =>
+    buildingPriority(a) - buildingPriority(b) || distance(a) - distance(b));
+  write("site-title", text(data.title, "현장명 미기록"));
+  write("site-meta", [
+    data.version ? `진단 v${data.version}` : "진단 버전 미기록",
+    data.created,
+    number(data.radius) ? `반경 ${meters(data.radius, 0)}` : "",
+    data.source ? `표고 ${data.source}` : ""
+  ].filter(Boolean).join(" · "));
+  overview(data, crossings, buildings);
+  waterReport(data);
+  crosswalks(data, crossings);
+  mobilityReport(data);
+  automaticReport(data);
+  costReport(data);
+  buildingReview(data, buildings);
+  inputDetails(data);
+  get("report-nav").hidden = false;
+  get("report").hidden = false;
+  get("report-error").hidden = true;
+  if (location.hash === "#cost") requestAnimationFrame(() => get("cost").scrollIntoView());
+}
+
+try {
+  const auditData = JSON.parse(get("audit-data").textContent);
+  if (!auditData || Array.isArray(auditData) || typeof auditData !== "object") {
+    throw new TypeError("Invalid diagnostic data");
+  }
+  initialize(auditData);
+} catch {
+  write("report-error", "진단 데이터를 읽을 수 없습니다. 지적도 및 대지 생성에서 도시 진단 보고서를 다시 열어 확인해 주세요.");
+}
+</script>
+</body>
+</html>

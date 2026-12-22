@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>지적도 및 대지 생성 · 횡단보도 검토</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.55 'Malgun Gothic',sans-serif;color:#192f41;display:grid;grid-template-columns:320px 1fr;height:100dvh}
+aside{display:flex;flex-direction:column;border-right:1px solid #bcc9d2;min-height:0}
+header{padding:20px 18px 14px}
+small{font-weight:bold;letter-spacing:1px;color:#007361}
+h1{font-size:21px;margin:1px 0 4px}
+button,select,input{font:inherit;color:inherit;background:white;border:1px solid #bfccd4;border-radius:6px;padding:6px 10px}
+button,select{cursor:pointer}
+header div{display:flex;gap:6px;margin-top:14px}
+input{min-width:0;width:100%}
+#list{overflow:auto;flex:1;border-top:1px solid #d5dde3}
+#list button{text-align:left;width:100%;border:0;border-radius:0;border-bottom:1px solid #e6ecef;padding:11px 16px;display:block;font-size:13px}
+b{color:#007464}b.skip{color:#b3481e}
+button:hover,#list button:hover{background:#f1f6f8}
+#list button[aria-current=true]{background:#dff5f0;box-shadow:inset 4px 0 #087866}
+main{display:grid;grid-template-rows:auto 1fr auto;min-width:0;min-height:0}
+nav,footer{padding:12px 16px}
+nav{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+nav span{margin-left:auto}
+section{position:relative;background:#eef2f5;min-height:0}
+canvas{position:absolute;width:100%;height:100%;cursor:crosshair;touch-action:none}
+footer{min-height:98px;font-size:13px;background:#f9fafb}
+#info{font-size:15px;font-weight:bold;margin-bottom:5px}
+#coord{color:#53697b}
+@media(max-width:760px){body{grid-template-columns:1fr;grid-template-rows:32% 68%}header{padding:4px 12px}h1{font-size:16px;display:inline}small{display:none}header div{margin:4px 0}nav,footer{padding:6px}nav span{display:none}}
+#controls{display:flex;flex-wrap:wrap;gap:5px;align-items:center;margin:7px 0}
+#controls[hidden]{display:none}
+#controls input{width:73px;padding:4px}
+#controls input[type=checkbox]{width:auto}
+#controls button{padding:4px 8px}
+#save{background:#086957;color:white}
+#notice{color:#87500d}
+@media(max-height:640px){footer{max-height:30vh;overflow:auto}}
+</style>
+<aside>
+<header><small>지적도 및 대지 생성 &nbsp; / &nbsp; 대지 모델링</small><h1>횡단보도 검토</h1>
+<span id="count"></span>
+<div><select id="filter" aria-label="생성 여부"><option>전체</option><option>제외</option><option>생성</option></select><input id="search" placeholder="원본 ID 또는 사유" aria-label="원본 ID 또는 사유 검색"></div>
+</header><div id="list"></div>
+</aside>
+<main>
+<nav><button id="fit">전체 보기</button><button id="in" aria-label="확대">＋</button><button id="out" aria-label="축소">－</button>
+<label><input type="checkbox" style="width:auto" checked id="pins"> 판정 표시</label>
+<button id="save">보정 파일 저장</button><span><b>● 생성</b> &nbsp; <b class="skip">◆ 제외</b> &nbsp; ↑ 북</span></nav>
+<section><canvas id="map" aria-label="횡단보도 중심점과 도로 평면"></canvas></section>
+<footer><div id="info" aria-live="polite"></div><div id="coord"></div>
+<div id="controls" hidden>
+<label>동 m <input type="number" id="dx" min="-12" max="12" step=".01"></label>
+<label>북 m <input type="number" id="dy" min="-12" max="12" step=".01"></label>
+<label>회전 ° <input type="number" id="angle" min="-30" max="30" step=".1"></label>
+<button id="ends">두 끝점 지정</button>
+<label>폭 m <input type="number" id="rw" value="3" min="1.5" max="8" step=".1"></label>
+<label><input type="checkbox" id="hide"> 숨김</label><button id="reset">이 도형 초기화</button>
+</div>
+<div id="notice">목록에서 선택해 주황색 보정안을 확인하세요. 저장한 JSON은 앱 ④의 보정 파일 적용으로 불러옵니다.</div>
+<span style="color:#247082">■ 경계로 추정한 보도·교통섬</span>　<span style="color:#497745">■ 정밀 보도</span>　<span style="color:#92601c">■ 폭으로 추정한 보도</span>　원본 도형은 실제 횡단보도의 일부일 수 있습니다.</footer>
+</main>
+<script>
+'use strict';
+const data=/*DATA*/null;
+if(data) {
+  const $=id=>document.getElementById(id), canvas=$('map'), ctx=canvas.getContext('2d');
+  const layers=data.layers.map(([c,path])=>[c,new Path2D(path)]);
+  const points=data.rows.map(([id,a,b,date,how,bars,status])=>({
+    id,a,b,date,how,bars,status,x:a-data.origin[0],y:data.origin[1]-b,ok:status==='생성'
+  })).sort((a,b)=>a.ok-b.ok||Math.hypot(a.x,a.y)-Math.hypot(b.x,b.y));
+  const total=points.filter(p=>p.ok).length;
+  $('count').textContent='원본 도형 '+points.length+'개 · 생성 '+total+' · 제외 '+(points.length-total);
+  let width,height,x=0,y=0,scale=1,current,visible=[],drag,picking=null;
+  const ref=data.ref||{}, edits=Object.create(null);
+  for(const [k,v] of Object.entries(ref))if(v.edit)edits[k]=v.edit;
+  function controls(p){
+    picking=null;
+    $('controls').hidden=!p||!ref[p.id];if($('controls').hidden)return;
+    const v=edits[p.id]||{};
+    for(const k of ['dx','dy','angle']){$(k).value=v[k]||0;$(k).disabled=!!v.ends}
+    $('rw').value=v.width||3;$('hide').checked=!!v.hide;
+    $('notice').textContent=v.ends?'두 끝점 기준으로 지정했습니다. 이동·회전으로 바꾸려면 이 도형을 초기화하세요.':'주황은 보정안입니다. 반시계 회전이 양수이며 생성 시 충돌을 다시 검사합니다.';
+  }
+  function adjust(){
+    if(!current)return;
+    const k=current.id;
+    const v={hash:ref[k].hash,hide:$('hide').checked};
+    for(const f of ['dx','dy','angle','rw']){
+      if(!$(f).checkValidity()||$(f).value===''){$('notice').textContent='숫자 범위와 소수 자릿수를 확인하세요.';return}
+      if(f!=='rw')v[f]=Number($(f).value)
+    }
+    if(edits[k]?.ends){v.ends=edits[k].ends;v.width=Number($('rw').value)}
+    if(v.ends||v.hide||v.dx||v.dy||v.angle)edits[k]=v;else delete edits[k];
+    $('notice').textContent='보정 '+Object.keys(edits).length+'개 · 보정 파일 저장 후 ④에서 적용하세요.';draw();
+  }
+  for(const k of ['dx','dy','angle','rw','hide'])$(k).oninput=adjust;
+  $('reset').onclick=()=>{delete edits[current.id];controls(current);draw()};
+  $('ends').onclick=()=>{picking=[];$('notice').textContent='첫 번째와 두 번째 끝의 중앙을 차례로 클릭하세요. Esc로 취소합니다.'};
+  document.onkeydown=e=>{if(e.key==='Escape'){controls(current);draw()}};
+  $('save').onclick=()=>{
+    if(picking!==null||!$('controls').hidden&&[...$('controls').querySelectorAll('input')].some(q=>!q.checkValidity()||q.value==='')){
+      $('notice').textContent='끝점 지정이나 값 입력을 마친 후 저장하세요.';return
+    }
+    const file=new Blob([JSON.stringify({run:data.run,edits},null,2)],{type:'application/json'});
+    const a=document.createElement('a');a.href=URL.createObjectURL(file);a.download='도로보정_'+data.run+'.json';a.click();
+    setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+    $('notice').textContent='저장을 요청했습니다. 앱의 보정 파일 적용에서 이 파일을 선택한 뒤 ④를 다시 실행하세요.';
+  };
+  function preview(){
+    if(!current||!ref[current.id])return;
+    const rec=ref[current.id],v=edits[current.id]||{},[cx,cy]=rec.center;
+    ctx.save();ctx.translate(width/2-x*scale,height/2-y*scale);ctx.scale(scale,-scale);
+    ctx.strokeStyle=v.hide?'#c83434':'#ff8428';ctx.lineWidth=2/scale;
+    if(picking?.length){ctx.fillStyle='#e73411';ctx.beginPath();ctx.arc(picking[0]-data.origin[0],picking[1]-data.origin[1],5/scale,0,2*Math.PI);ctx.fill()}
+    if(v.ends){
+      const [a,b,c,d]=v.ends;ctx.translate(a-data.origin[0],b-data.origin[1]);ctx.rotate(Math.atan2(d-b,c-a));
+      ctx.strokeRect(0,-v.width/2,Math.hypot(c-a,d-b),v.width)
+    }else{
+      ctx.translate(cx+(v.dx||0),cy+(v.dy||0));ctx.rotate((v.angle||0)*Math.PI/180);
+      for(const ring of rec.rings){ctx.beginPath();for(const [u,t] of ring)ctx.lineTo(u-cx,t-cy);ctx.closePath();ctx.stroke()}
+    }
+    ctx.restore();
+  }
+  function draw(){
+    const d=window.devicePixelRatio||1;
+    ctx.setTransform(d,0,0,d,0,0);
+    ctx.clearRect(0,0,width,height);
+    ctx.save();
+    ctx.translate(width/2,height/2);
+    ctx.scale(scale,scale);
+    ctx.translate(-x,-y);
+    for(const [c,path] of layers){ctx.fillStyle=c;ctx.fill(path)}
+    ctx.restore();
+    if($('pins').checked) for(const p of visible){
+      const u=width/2+(p.x-x)*scale,v=height/2+(p.y-y)*scale;
+      ctx.beginPath();
+      if(p.ok)ctx.arc(u,v,5,0,2*Math.PI);
+      else {ctx.moveTo(u,v-7);ctx.lineTo(u+7,v);ctx.lineTo(u,v+7);ctx.lineTo(u-7,v);ctx.closePath()}
+      ctx.fillStyle=p.ok?'#00876f':'#dd4f16';ctx.fill();ctx.strokeStyle='white';ctx.lineWidth=1.6;ctx.stroke();
+      if(current===p){ctx.beginPath();ctx.arc(u,v,12,0,2*Math.PI);ctx.strokeStyle='#092c49';ctx.lineWidth=2;ctx.stroke()}
+    }
+    preview();
+    const meters=[1,2,5,10,20,50,100,200,500].filter(n=>n*scale<=114).pop()||1;
+    ctx.fillStyle='#ffffffed';ctx.fillRect(10,height-45,meters*scale+22,35);
+    ctx.fillStyle='#17384e';ctx.font='12px sans-serif';ctx.fillText(meters+' m',19,height-28);
+    ctx.fillRect(20,height-22,meters*scale,3)
+  }
+  function focusPoint(p){
+    current=p;
+    controls(p);
+    for(const row of $('list').children) row.setAttribute('aria-current',row===p?.button);
+    if(p){
+      x=p.x;y=p.y;scale=Math.min(width,height)/52;
+      p.button.scrollIntoView({block:'nearest'});
+      $('info').textContent=p.id+' · '+p.status+(p.ok?' · 막대 '+p.bars+'개':'')+(p.how?' · '+p.how:'');
+      $('coord').textContent='원본 수정일 '+(p.date||'미상')+'  ·  EPSG 5186  X '+p.a+'  Y '+p.b;
+    }else{
+      x=y=0;scale=Math.min(width,height)/(2.2*Math.max(65,...visible.map(q=>Math.max(Math.abs(q.x),Math.abs(q.y)))));
+      $('info').textContent=visible.length?'목록이나 지도에서 도형을 선택하면 해당 위치가 확대됩니다.':'검색 결과가 없습니다.';
+      $('coord').textContent='휠로 확대·축소하고 드래그로 이동합니다. 판정 표시를 끄면 노면만 볼 수 있습니다.';
+    }
+    draw();
+  }
+  function list(){
+    const query=$('search').value.trim().toLowerCase(), mode=$('filter').selectedIndex;
+    visible=points.filter(p=>(!mode||p.ok===(mode===2))&&(p.id+' '+p.status).toLowerCase().includes(query));
+    $('list').replaceChildren();
+    for(const p of visible){
+      const item=document.createElement('button'), tag=document.createElement('b');
+      tag.textContent=p.ok?'● 생성　':'◆ 제외　';tag.className=p.ok?'':'skip';
+      item.append(tag,p.id,document.createElement('br'),p.ok?p.how+' · 막대 '+p.bars+'개':p.status);
+      item.onclick=()=>focusPoint(p);p.button=item;$('list').append(item);
+    }
+    focusPoint(null);
+  }
+  function zoom(factor,u=width/2,v=height/2){
+    const prev=scale;scale=Math.min(90,Math.max(.06,prev*factor));
+    x+=(u-width/2)*(1/prev-1/scale);y+=(v-height/2)*(1/prev-1/scale);draw()
+  }
+  canvas.onwheel=e=>{e.preventDefault();zoom(e.deltaY<0?1.35:1/1.35,e.offsetX,e.offsetY)};
+  canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);drag={x,y,u:e.offsetX,v:e.offsetY}};
+  canvas.onpointermove=e=>{if(drag){x=drag.x+(drag.u-e.offsetX)/scale;y=drag.y+(drag.v-e.offsetY)/scale;draw()}};
+  canvas.onpointercancel=()=>{drag=null};
+  canvas.onpointerup=e=>{
+    const click=drag&&Math.hypot(drag.u-e.offsetX,drag.v-e.offsetY)<4;drag=null;
+    if(!click)return;
+    if(picking!==null){
+      const a=x+(e.offsetX-width/2)/scale+data.origin[0],b=-y-(e.offsetY-height/2)/scale+data.origin[1];
+      picking.push(+a.toFixed(3),+b.toFixed(3));draw();
+      if(picking.length===2){$('notice').textContent='반대편 끝의 중앙을 클릭하세요.';return}
+      const [u,v]=picking,len=Math.hypot(u-a,v-b);
+      if(len<2||len>60){picking=[];$('notice').textContent='2~60m 간격으로 두 점을 다시 지정하세요.';return}
+      edits[current.id]={hash:ref[current.id].hash,ends:picking,width:Number($('rw').value),dx:0,dy:0,angle:0,hide:false};
+      controls(current);adjust();return;
+    }
+    if(!$('pins').checked)return;
+    let best=14,target;
+    for(const p of visible){
+      const dist=Math.hypot((p.x-x)*scale+width/2-e.offsetX,(p.y-y)*scale+height/2-e.offsetY);
+      if(dist<best){best=dist;target=p}
+    }
+    if(target)focusPoint(target)
+  };
+  $('fit').onclick=()=>focusPoint(null);$('in').onclick=()=>zoom(1.5);$('out').onclick=()=>zoom(1/1.5);
+  $('search').oninput=list;$('filter').onchange=list;$('pins').onchange=draw;
+  function resize(){
+    width=canvas.clientWidth;height=canvas.clientHeight;
+    canvas.width=width*(window.devicePixelRatio||1);canvas.height=height*(window.devicePixelRatio||1);
+    if(width&&height)draw()
+  }
+  resize();list();new ResizeObserver(resize).observe(canvas);
+}
+</script>
+</html>

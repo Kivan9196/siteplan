@@ -1,0 +1,162 @@
+# 지적도 및 대지 생성 · 도곽과 연결 정보는 앱의 데이터 설정에서 지정합니다.
+layer_names:
+  parcel: 지적선
+  jibun: 0.지번
+  road: 도시계획도로
+  road_hatch: '252'
+  zone: 지역지구
+  zone_text: 지역지구
+  site: site
+  keep: 남길도로
+  keep_parcel: 남길지적
+  widen: 도로확폭
+  centerline: 도로중심선
+  xr: xr
+  road_label: 도로폭
+  sheet_aux: TEX1
+  spot: 표고
+  contour: 등고선
+  contour_index: 계곡선
+  aerial: 항공사진
+  shot3d: 3D조감
+layers:
+  지적선: 8
+  0.지번: 9
+  도시계획도로: 1
+  '252': 252
+  지역지구: 4
+  site: 1
+  남길도로: 3
+  남길지적: 2
+  도로확폭: 1
+  도로중심선: 1
+  xr: 181
+  도로폭: 6
+  TEX1: 3
+  표고: 3
+  등고선: 9
+  계곡선: 8
+  항공사진: 7
+  3D조감: 7
+colors:
+  road_hatch: 252
+linetypes:
+  site: CENTER1
+  centerline: CENTER1
+centerline:
+  enabled: true
+  extend_m: 10
+overlap:
+- name: 지하철·철도
+  codes:
+  - UQS4
+  - UQS5
+  names:
+  - 철도
+  - 지하철
+  - 궤도
+  color: 141
+water:
+  draw: true
+  layer: 하천·바다
+  color: 150
+  jimok:
+  - 천
+  - 유
+  - 구
+  sea: true
+  sea_min_m2: 10000
+  min_m2: 50
+thin_rail:
+  codes:
+  - UQS001
+  ratio: 20
+  width_m: 40
+  name: 지하철·철도(추정)
+draw_planned: false
+widths:
+  site: 500
+styles:
+  지번: malgun.ttf
+  지역지구: malgun.ttf
+  돋음: gulim.ttc
+text:
+  style: 지번
+  jibun_h: 1000
+  zone_h: 2500
+  road_h: 1500
+  road_h_at: 250
+  summary_h: 4.262
+  summary_gap: 6.9
+  spot_h: 1000
+  spot_h_paper: 2.0
+extras:
+  aerial: false
+  shot3d: false
+shot3d:
+  directions: diagonal
+  pitch: -45
+  margin: 1.25
+  size:
+  - 3200
+  - 2000
+setback:
+  road_m: 6
+  other_m: 3
+scale:
+  ladder:
+  - 250
+  - 300
+  - 400
+  - 500
+  - 600
+  - 1000
+  - 1200
+  - 2000
+  - 2500
+  - 3000
+  auto_road_m: 20
+  road_show_m: 0
+  each_cover: 1.0
+  rot_alt_limit: 50
+  margin_m: 0
+  rotate_pref: edge_align
+  print_basis: A3
+sheet:
+  block: SITEPLAN_FRAME
+  w_mm: 840
+  h_mm: 594
+  frame_mm:
+  - 34
+  - 42.621
+  - 820
+  - 538
+  gap_ratio: 0.2
+  north_block: SITEPLAN_NORTH
+  north_scale: 1000
+  north_at:
+  - 36
+  - 36
+  side_blocks: []
+  side_dy: 0
+  import_blocks:
+  - SITEPLAN_FRAME
+  - SITEPLAN_NORTH
+  logo_file: ''
+  logo_block: LOGO
+  logo_skip_rgb: []
+  attribs:
+    DWGTITLE: 지적도
+    PAGE: '01'
+  summary_at:
+  - 863
+  - 96
+align:
+  to_parcel: true
+  roi_m: 300
+  min_tiles: 2
+  max_m: 10
+embed:
+  aerial_px: 0
+  shot3d_px: 0
+  tile_px: 1200

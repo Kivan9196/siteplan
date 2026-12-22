@@ -1,0 +1,464 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>지적도 및 대지 생성 · 전국 표본 검증</title>
+<style>
+  :root { color-scheme: light; --ink:#18352d; --muted:#526861; --brand:#205c4a; --line:#dae4dc; --paper:#f3f6f2; --white:#fff; }
+  * { box-sizing:border-box; }
+  html { scroll-padding-top:4.5rem; }
+  body { margin:0; background:var(--paper); color:var(--ink); font:15px/1.58 "Malgun Gothic",system-ui,sans-serif; overflow-wrap:anywhere; }
+  [hidden] { display:none !important; }
+  h1,h2,h3,h4,p,figure,dl,dd { margin:0; }
+  h1,h2,h3 { line-height:1.24; letter-spacing:-.045em; }
+  h1 { font-size:clamp(32px,5vw,48px); }
+  h2 { font-size:clamp(23px,3vw,30px); }
+  h3 { font-size:19px; }
+  .page { width:min(1300px,calc(100% - 42px)); margin-inline:auto; }
+  header { background:#173c32; color:#fff; padding:24px 0 32px; }
+  header p { color:#c8e4d9; margin-top:8px; font-size:14px; }
+  .brand { display:flex; flex-wrap:wrap; gap:8px 16px; align-items:center; margin-bottom:16px; color:#d3e8df; }
+  .brand b { color:#fff; font-size:24px; letter-spacing:-.065em; }
+  nav { position:sticky; top:0; z-index:3; background:#fff; border-bottom:1px solid var(--line); }
+  nav .page { display:flex; gap:5px 23px; flex-wrap:wrap; align-items:center; min-height:45px; }
+  nav a { color:#244d3e; text-decoration:none; font-weight:700; padding:6px 0; }
+  nav a:hover { text-decoration:underline; }
+  main { padding:20px 0 40px; }
+  main section+section { margin-top:26px; }
+  .head { display:flex; justify-content:space-between; flex-wrap:wrap; align-items:end; gap:6px 14px; margin-bottom:10px; }
+  .muted { color:var(--muted); }
+  .small { font-size:13px; }
+  .notice { background:#fbf2e4; color:#67451e; border-left:4px solid #be8739; padding:9px 12px; margin:10px 0; font-size:13px; }
+  .panel,.metric { min-width:0; background:#fff; border:1px solid var(--line); border-radius:9px; }
+  .metrics { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:9px; }
+  .metric { padding:12px; }
+  .metric dt { color:var(--muted); font-size:13px; font-weight:700; }
+  .metric dd { font:700 27px/1.28 system-ui,sans-serif; }
+  .metric span { display:block; color:var(--muted); font-size:12px; margin-top:4px; }
+  .toolbar { display:flex; align-items:end; flex-wrap:wrap; gap:9px; padding:12px; }
+  .field { display:grid; min-width:0; gap:3px; font-weight:700; font-size:13px; }
+  .stretch { flex:1 1 200px; }
+  input,select,button { font:inherit; min-height:39px; min-width:0; color:inherit; background:#fff; border:1px solid #bbcec3; border-radius:6px; padding:5px 9px; }
+  input,select { width:100%; }
+  button,select,summary { cursor:pointer; }
+  button:hover:not(:disabled) { background:#eef6ee; }
+  :focus-visible { outline:3px solid #248566; outline-offset:2px; }
+  .toolbar + p { padding:0 12px 9px; }
+  .workspace { display:grid; grid-template-columns:minmax(200px,.72fr) minmax(0,1.28fr); border-top:1px solid var(--line); }
+  .workspace aside { min-width:0; border-right:1px solid var(--line); padding:10px; }
+  .workspace aside ol { max-height:37rem; overflow:auto; padding:3px; margin:0; list-style:none; }
+  .workspace li+li { margin-top:6px; }
+  .case { display:grid; gap:2px; width:100%; text-align:left; line-height:1.38; word-break:keep-all; overflow-wrap:anywhere; }
+  .case[aria-current=true] { background:#e7f2e9; border-color:#579679; box-shadow:inset 3px 0 #3b7c61; }
+  .detail { min-width:0; padding:14px; }
+  .detail > section+section { margin-top:15px; }
+  .case-head { display:flex; align-items:center; flex-wrap:wrap; gap:6px 10px; margin-bottom:5px; }
+  .chips { display:flex; flex-wrap:wrap; gap:5px; }
+  .chip { display:inline-block; padding:1px 7px; border-radius:4px; background:#eaf3eb; color:#255e45; font-size:12px; font-weight:700; }
+  .chip.neutral { background:#eff2ef;color:#4c6259; }
+  .chip.warn { background:#fff0d4;color:#754817; }
+  .chip.bad { background:#fae6df;color:#823729; }
+  .map { border-radius:7px; background:#173831; margin-top:9px; overflow:hidden; }
+  .map svg { display:block; width:100%; height:auto; max-height:350px; }
+  .map circle[tabindex] { cursor:pointer; }
+  .map circle:focus { stroke:#fff; stroke-width:4px; outline:none; }
+  .legend { font-size:12px; color:var(--muted); margin:5px 0; }
+  .facts > div { display:grid; grid-template-columns:minmax(85px,.65fr) minmax(0,1.35fr); gap:8px; border-bottom:1px solid var(--line); padding:4px 0; }
+  .facts dt { color:var(--muted); }
+  .facts dd { font-variant-numeric:tabular-nums; }
+  .flow { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin-top:9px; }
+  .inside { padding:12px; }
+  details { border-top:1px solid var(--line); padding:7px 0; }
+  details:first-child { border-top:0; }
+  summary { color:#245542; font-weight:700; }
+  .table-wrap { overflow:auto; margin:7px 0; }
+  table { width:100%; min-width:420px; border-collapse:collapse; font-size:13px; }
+  th,td { text-align:left; border-bottom:1px solid var(--line); padding:5px 7px; vertical-align:top; }
+  thead th { background:#f1f6f1; }
+  code,.mono { font:13px "Cascadia Mono",Consolas,monospace; word-break:break-all; }
+  ul { padding-left:21px; }
+  footer { border-top:1px solid var(--line); padding:15px 0; font-size:13px; color:var(--muted); }
+  @media(max-width:700px) {
+    html { scroll-padding-top:5rem; }
+    .page { width:calc(100% - 22px); }
+    .metrics { grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; }
+    .workspace,.flow { grid-template-columns:minmax(0,1fr); }
+    .workspace aside { border-right:0; border-bottom:1px solid var(--line); }
+    .workspace aside ol { max-height:13rem; }
+    .detail { padding:11px; }
+    header { padding:16px 0 23px; }
+  }
+</style>
+</head>
+<body>
+<header><div class="page"><div class="brand"><span>지적도 및 대지 생성</span></div><h1>전국 표본 검증</h1><p id="intro">저장된 현장별 실행 자료를 읽는 오프라인 보고서</p></div></header>
+<nav aria-label="보고서 목차"><div class="page"><a href="#summary">검증 요약</a><a href="#samples">현장별 기록</a><a href="#radius">반경 비교</a><a href="#basis">검증 근거</a></div></nav>
+<main class="page">
+  <p class="notice" id="problem" hidden></p>
+  <noscript><p class="notice">JavaScript가 켜진 브라우저에서 저장 자료의 검색과 지도를 사용할 수 있습니다.</p></noscript>
+  <div id="report" hidden>
+    <section id="summary">
+      <div class="head"><h2>검증 요약</h2><span id="summary-meta" class="small muted"></span></div>
+      <dl id="summary-values" class="metrics"></dl>
+      <p class="notice" id="scope-warning">표본의 모델링 결과, SketchUp 검사, 현장 실측은 각각 해당 단계의 기록으로 판단합니다.</p>
+    </section>
+    <section id="samples">
+      <div class="head"><h2>현장별 기록</h2><span id="sample-count" class="small muted" aria-live="polite"></span></div>
+      <div class="panel">
+        <div class="toolbar">
+          <label class="field stretch">현장 검색<input id="query" type="search" placeholder="현장명 또는 ID"></label>
+          <label class="field">유형<select id="kind"><option value="">전체 유형</option></select></label>
+          <label class="field">상태<select id="status">
+            <option value="">전체 상태</option><option value="generated">모델 생성</option><option value="verified">SketchUp 검사 통과</option>
+            <option value="gap">조회 자료 공백</option><option value="failed">실행 실패</option><option value="skp-failed">SketchUp 검사 실패</option>
+            <option value="deferred">조회 장애로 미실행</option><option value="held">검토 보류</option>
+            <option value="pending">대기·실행 중</option><option value="unverified">현장 미확인</option>
+          </select></label>
+        </div>
+        <div class="workspace">
+          <aside aria-label="현장 선택"><ol id="sample-list"></ol><p id="empty-list" class="small muted" hidden>필터에 맞는 표본 기록이 없습니다.</p></aside>
+          <article class="detail" id="current">
+            <div class="case-head"><h3 id="site-title">현장 선택</h3><div class="chips" id="site-status"></div></div>
+            <p id="site-note" class="small muted"></p>
+            <section>
+              <figure><div id="map" class="map"></div><figcaption class="legend">경위도를 기준으로 놓은 조사 위치입니다. 점을 선택하면 해당 기록을 엽니다.</figcaption></figure>
+            </section>
+            <section id="site-record">
+              <div class="flow">
+                <div><h3>모델 입력·산출 수치</h3><dl id="site-metrics" class="facts small"></dl></div>
+                <div><h3>실행 범위</h3><dl id="site-basis" class="facts small"></dl></div>
+              </div>
+              <div style="margin-top:14px">
+                <details open><summary>3DM 파일 재열기</summary><dl id="site-rhino" class="facts small"></dl></details>
+                <details open><summary>SketchUp 저장·재열기</summary><dl id="site-sketchup" class="facts small"></dl></details>
+                <details open><summary>자료 조회와 공백</summary><div id="site-queries"></div></details>
+                <details open><summary>경고와 판정 한계</summary><ul id="site-warnings" class="small"></ul></details>
+                <details><summary>로컬 산출물과 지문</summary><div id="site-files"></div></details>
+              </div>
+            </section>
+          </article>
+        </div>
+      </div>
+    </section>
+    <section id="radius">
+      <div class="head"><h2>반경 비교</h2><span class="small muted">같은 장소에서 범위를 바꾼 기록</span></div>
+      <div id="radius-body" class="panel inside"></div>
+    </section>
+    <section id="basis">
+      <div class="head"><h2>검증 근거</h2></div>
+      <div class="panel inside">
+        <details open><summary>검증 방법과 미측정 항목</summary><dl class="facts small" id="basis-method"></dl></details>
+        <details open><summary>유형별 표본 현황</summary><div id="basis-groups"></div></details>
+        <details><summary>입력 자료 지문</summary><dl class="facts small" id="basis-hash"></dl><ul id="basis-warnings" class="small"></ul></details>
+      </div>
+    </section>
+  </div>
+</main>
+<footer><div class="page">지적도 및 대지 생성 · 독립 표본 검증 기록</div></footer>
+<script type="application/json" id="field-data">__FIELD_DATA__</script>
+<script>
+const get = id => document.getElementById(id);
+const arr = value => Array.isArray(value) ? value : [];
+const num = value => typeof value === "number" && Number.isFinite(value);
+const val = (value, empty = "미확인") => value === undefined || value === null || value === "" ? empty : String(value);
+const format = (value, digits = 0) => num(value) ? value.toLocaleString("ko-KR",
+  {minimumFractionDigits:digits,maximumFractionDigits:digits}) : "미측정";
+const by = (value, choices) => Object.hasOwn(choices,value) ? choices[value] : val(value);
+const stateNames = {generated:"모델 생성",verified:"검증 기록",failed:"실행 실패",pending:"대기",running:"실행 중",
+  deferred:"조회 장애로 미실행",compared:"반경 비교 완료",recovered:"확대 반경에서 생성",superseded:"재조회 전 비교",
+  held:"검토 보류",missing:"자료 공백",unverified:"미확인",partial:"일부 조회",ok:"조회 완료",complete:"조회 완료",
+  success:"조회 성공",empty:"정상 응답 0건",unknown:"조회 미확인",timeout:"조회 시간 초과",error:"조회 실패",
+  truncated:"응답 범위 불완전",unavailable:"자료 미확보"};
+const kindNames = {urban:"도심",coast:"해안",coastal:"해안",river:"하천",mountain:"산지",mountainous:"산지",
+  rural:"농촌",transport:"입체교통",grade_separated:"입체교통","grade-separated":"입체교통",multilevel:"입체교통"};
+const units = {siteArea:"㎡",siteAreaDelta:"㎡",extractedArea:"㎡",waterArea:"㎡",skpBytes:"B",buildSeconds:"초",
+  reopenSeconds:"초",orbitFrameMs:"ms"};
+function node(tag, value, name) {
+  const result = document.createElement(tag);
+  if (value !== undefined) result.textContent = value;
+  if (name) result.className = name;
+  return result;
+}
+function svgNode(tag, attributes) {
+  const result = document.createElementNS("http://www.w3.org/2000/svg",tag);
+  for (const [key,value] of Object.entries(attributes)) result.setAttribute(key,String(value));
+  return result;
+}
+function facts(target, rows) {
+  get(target).replaceChildren(...rows.map(([term,value,style]) => {
+    const box = node("div");
+    box.append(node("dt",term),node("dd",value,style));
+    return box;
+  }));
+}
+function table(where, headers, data, empty) {
+  const box = get(where);
+  box.replaceChildren();
+  if (!data.length) { box.append(node("p",empty,"small muted")); return; }
+  const region = node("div",undefined,"table-wrap");
+  region.tabIndex = 0;
+  region.setAttribute("role","region");
+  region.setAttribute("aria-label",headers[0]+" 표");
+  const grid = node("table");
+  const head = grid.createTHead().insertRow();
+  for (const label of headers) {
+    const cell = node("th",label);
+    cell.scope = "col";
+    head.append(cell);
+  }
+  const body = grid.createTBody();
+  for (const record of data) {
+    const row = body.insertRow();
+    for (const value of record) row.append(node("td",val(value)));
+  }
+  region.append(grid);
+  box.append(region);
+}
+function list(where, values, empty) {
+  get(where).replaceChildren(...(values.length ? values : [empty]).map(line=>node("li",val(line))));
+}
+function chip(value, tone = "") {
+  return node("span",value,["chip",tone].filter(Boolean).join(" "));
+}
+function badges(row) {
+  return [
+    chip(by(row.state,stateNames),row.state==="failed" ? "bad" : row.state==="generated" ? "" : "neutral"),
+    chip(row.sketchupStatus==="verified" ? "SketchUp 검사 통과" : `SketchUp ${by(row.sketchupStatus,stateNames)}`,
+      row.sketchupStatus==="verified" ? "" : row.sketchupStatus==="failed" ? "bad" : "neutral"),
+    chip(row.fieldStatus==="verified" ? "현장 확인 자료 있음" : `현장 ${by(row.fieldStatus,stateNames)}`,
+      row.fieldStatus==="verified" ? "" : "neutral"),
+    ...(row.dataGap ? [chip("조회 자료 공백","warn")] : [])
+  ];
+}
+function summary(data) {
+  const s = data.summary;
+  const metrics = [
+    ["계획 표본",s.planned,`개별 기록 ${format(s.records)}곳`],["모델 생성",s.generated,`실행 기록 ${format(s.started)}곳`],
+    ["SketchUp 저장·재열기 통과",s.sketchupVerified,`검사 실패 ${format(s.sketchupFailed)}곳 · 계획 ${format(s.planned)}곳`],
+    ["3DM 파일 재열기 통과",s.rhinoVerified,`검사 실패 ${format(s.rhinoFailed)}곳 · rhino3dm`],
+    ["조회 자료 공백",s.dataGap,"자료별 조회 중 확인한 공백"],
+    ["실행 실패",s.failed,"원인은 현장별 기록에 표시"],
+    ["조회 장애로 미실행",s.deferred,"공통 사전 점검에서 조회 중단"],
+    ["검토 보류",s.held,"검토가 남은 표본"],
+    ["대기·실행 중",s.pending,"결과가 아직 없는 표본"],
+    ["현장 확인 미완료",Math.max(0,s.records-s.fieldVerified),"모델 검증과 별개"]
+  ];
+  get("summary-values").replaceChildren(...metrics.map(([title,value,why]) => {
+    const box = node("div",undefined,"metric");
+    box.append(node("dt",title),node("dd",`${format(value)}곳`),node("span",why));
+    return box;
+  }));
+  get("summary-meta").textContent = data.datasetVersion ? `기록 버전 ${data.datasetVersion}` : "기록 버전 미확인";
+}
+function color(row) {
+  return row.state === "failed" ? "#ef947e" : row.dataGap || row.state === "held" ? "#f8cb79" :
+    row.sketchupStatus === "verified" ? "#98e7c0" : row.state === "generated" ? "#7cc4dd" : "#b2c3bc";
+}
+function map(rows, selected, choose) {
+  const width=730,height=325;
+  const svg=svgNode("svg",{viewBox:`0 0 ${width} ${height}`,role:"group","aria-label":"조사 표본 위치"});
+  const placed=rows.filter(row=>num(row.lon)&&num(row.lat));
+  get("map").replaceChildren(svg);
+  if (!placed.length) {
+    const label=svgNode("text",{x:width/2,y:height/2,"text-anchor":"middle",fill:"#e6f3e8","font-size":20});
+    label.textContent="좌표가 기록된 표본이 없습니다.";
+    svg.append(label);
+    return;
+  }
+  const xlist=placed.map(row=>row.lon), ylist=placed.map(row=>row.lat);
+  const xmid=(Math.max(...xlist)+Math.min(...xlist))/2, ymid=(Math.max(...ylist)+Math.min(...ylist))/2;
+  const adjust=Math.max(.25,Math.cos(ymid*Math.PI/180));
+  const scale=Math.min((width-100)/Math.max(.18,(Math.max(...xlist)-Math.min(...xlist))*adjust),
+    (height-56)/Math.max(.18,Math.max(...ylist)-Math.min(...ylist)));
+  for (let x=30;x<width;x+=48) svg.append(svgNode("line",{x1:x,y1:0,x2:x,y2:height,stroke:"#325248"}));
+  for (let y=30;y<height;y+=48) svg.append(svgNode("line",{x1:0,y1:y,x2:width,y2:y,stroke:"#325248"}));
+  for (const row of placed) {
+    const x=width/2+(row.lon-xmid)*scale*adjust,y=height/2-(row.lat-ymid)*scale;
+    const dot=svgNode("circle",{cx:x,cy:y,r:row===selected?7:4,fill:color(row),stroke:"#284137",
+      "stroke-width":1.5,tabindex:0,role:"button","aria-label":row.label});
+    const title=svgNode("title",{});
+    title.textContent=`${row.label} · ${by(row.state,stateNames)}`;
+    dot.append(title);
+    dot.addEventListener("click",()=>choose(row,true));
+    dot.addEventListener("keydown",e=>{if (e.key==="Enter"||e.key===" ") {e.preventDefault();choose(row,true);}});
+    svg.append(dot);
+    if (row===selected) {
+      const right=x>width*.72;
+      const label=svgNode("text",{x:right?x-11:x+11,y:y-11,fill:"#eef8f0","font-size":18,stroke:"#173831",
+        "stroke-width":4,"paint-order":"stroke","text-anchor":right?"end":"start"});
+      label.textContent=row.label;
+      svg.append(label);
+    }
+  }
+  const north=svgNode("text",{x:701,y:22,fill:"#eef8f0","font-size":17,"text-anchor":"end"});
+  north.textContent="↑ 북";
+  svg.append(north);
+}
+function report(data) {
+  summary(data);
+  const all=arr(data.samples);
+  const filterKind=get("kind"),filterStatus=get("status"),query=get("query");
+  const district=[...new Set(all.map(row=>row.kind))];
+  for (const group of district) {
+    const option=node("option",by(group,kindNames));
+    option.value=group;
+    filterKind.append(option);
+  }
+  let visible=[];
+  let selected;
+  const method=data.method;
+  const methodText=typeof method==="string" ? method : Array.isArray(method) ? method.join(" · ") :
+    Object.entries(method??{}).map(([key,value])=>`${key} ${val(value)}`).join(" · ");
+  facts("basis-method",[
+    ["검증 범위",data.runScope==="independent-fixed-sites" ? "고정된 독립 표본" : val(data.runScope)],
+    ["검사 방법",methodText || "기록 없음"],
+    ["현장 방문·실측",typeof data.notMeasured?.inPerson==="string" ? data.notMeasured.inPerson :
+      data.summary.fieldVerified ? `${format(data.summary.fieldVerified)}곳 확인 자료 있음` : "확인 기록 없음"],
+    ["사람의 검토·수정 시간",typeof data.notMeasured?.manualTime==="string" ? data.notMeasured.manualTime : "실측 기록 없음"],
+    ["100배 목표",typeof data.notMeasured?.performance100x==="string" ? data.notMeasured.performance100x : "비교 실측 없음"],
+    ["표본 실행 기록 시간",num(data.elapsedSeconds) ? `${format(data.elapsedSeconds,1)}초` : "미측정"]
+  ]);
+  facts("basis-hash", [["입력 JSON SHA-256",val(data.sourceSha256),"mono"],
+    ["Rhino 검사 파일 SHA-256",val(data.rhinoSourceSha256,"기록 없음"),"mono"],
+    ["별도 SketchUp 검사 파일 SHA-256",val(data.sketchupSourceSha256,"기록 없음"),"mono"],["보고서 생성기",val(data.reportVersion)]]);
+  list("basis-warnings",arr(data.notes),"추가 자료 경고 기록 없음");
+  table("basis-groups",["유형","기록","모델 생성","SketchUp 검사 통과","실행 실패","조회 장애로 미실행","자료 공백"],district.map(kind=>{
+    const members=all.filter(row=>row.kind===kind);
+    return [by(kind,kindNames),format(members.length),format(members.filter(row=>["generated","verified"].includes(row.state)).length),
+      format(members.filter(row=>row.sketchupStatus==="verified").length),format(members.filter(row=>row.state==="failed").length),
+      format(members.filter(row=>row.state==="deferred").length),
+      format(members.filter(row=>row.dataGap||row.state==="missing").length)];
+  }),"유형별 표본 기록 없음");
+  const delta = values => num(values?.common) ?
+    `공통 ${format(values.common)}개 · 변동 ${format(values.changed)}개 · 기존만 ${format(values.beforeOnly)}개 · 확대만 ${format(values.afterOnly)}개` :
+    "대조 기록 없음";
+  const radius = value => num(value) ? `${format(value)} m` : "반경 미확인";
+  table("radius-body",["현장·설정 반경","반경 비교 상태","공통 비교 범위","건물","횡단","수면"],arr(data.radiusComparisons).map(row=>[
+    `${val(row.label,row.id)} · ${radius(row.before)} → ${radius(row.after)}`,
+    [by(row.comparisonStatus,stateNames),row.state==="generated"&&row.comparisonStatus==="unverified" ? "확대 모델 생성 기록 있음" : "",
+      row.warning].filter(Boolean).join(" · "),
+    [num(row.core)?`중심 ${format(row.core)} m`:"미확인",num(row.tolerance)?`거리 기준 ${format(row.tolerance,2)} m`:"",
+      row.scope].filter(Boolean).join(" · "),
+    delta(row.buildings),delta(row.crossings),
+    num(row.water?.symmetricDifferenceArea)?`수면 대칭차 ${format(row.water.symmetricDifferenceArea,2)} ㎡`:"대조 기록 없음"
+  ]),"같은 장소의 반경 비교 기록이 없습니다.");
+  if (!num(data.elapsedSeconds)) get("intro").textContent="저장된 현장별 실행 자료를 읽는 오프라인 보고서";
+  else get("intro").textContent=`저장된 표본 실행 자료 · 기록된 경과 ${format(data.elapsedSeconds,1)}초`;
+
+  function choose(row, setHash=false) {
+    selected=row;
+    if (row && setHash) history.replaceState(null,"",`#sample=${encodeURIComponent(row.id)}`);
+    render();
+  }
+  function render() {
+    get("sample-list").replaceChildren(...visible.map(row=>{
+      const box=node("li");
+      const title=node("button",undefined,"case");
+      title.type="button";
+      title.setAttribute("aria-current",String(row===selected));
+      title.append(node("b",row.label),node("span",`${by(row.kind,kindNames)} · ${by(row.state,stateNames)}`,"small muted"));
+      title.addEventListener("click",()=>choose(row,true));
+      box.append(title);
+      return box;
+    }));
+    get("empty-list").hidden=visible.length>0;
+    get("sample-count").textContent=`표시 ${format(visible.length)}곳 / 기록 ${format(all.length)}곳`;
+    map(visible,selected,choose);
+    get("site-record").hidden=!selected;
+    if (!selected) {
+      get("site-title").textContent="표본 기록 없음";
+      get("site-status").replaceChildren();
+      get("site-note").textContent="전체 표본이나 다른 상태로 범위를 바꿔 보세요.";
+      return;
+    }
+    get("site-title").textContent=selected.label;
+    get("site-status").replaceChildren(...badges(selected));
+    get("site-note").textContent=`${selected.id} · ${by(selected.kind,kindNames)}`;
+    const measures=Object.entries(selected.metrics??{}).map(([key,value])=>{
+      const unit=units[key]??"개";
+      return [val(data.metricLabels?.[key],key),num(value)?`${format(value,unit==="개"||unit==="B"?0:2)} ${unit}`:"미측정"];
+    });
+    facts("site-metrics",measures.length?measures:[["모델 실측","기록 없음"]]);
+    facts("site-basis",[
+      ["경위도",num(selected.lon)&&num(selected.lat)?`E ${format(selected.lon,5)}° · N ${format(selected.lat,5)}°`:"미확인"],
+      ["검증 반경",num(selected.radius)?`${format(selected.radius)} m`:"미확인"],
+      ["기록된 실행 시간",num(selected.elapsedSeconds)?`${format(selected.elapsedSeconds,1)}초`:"미측정"],
+      ...(selected.state==="deferred" ? [
+        ["공통 조회 점검 시각",val(selected.upstreamObserved)],["응답 코드",num(selected.upstreamStatus)?format(selected.upstreamStatus):"미확인"]
+      ] : [["실행 시작",val(selected.started)]]),["표고 출처",val(selected.source)],
+      ["지형 적용",selected.terrain?.flat ? "평지" : selected.terrain?.regional ? "광역 지형" :
+        selected.terrain?.flat===false ? "현장 지형 입력" : "미확인"],
+      ["DXF 단위",selected.terrain?.dxfUnits===4 ? "mm" : val(selected.terrain?.dxfUnits)],["상대 결과 경로",val(selected.path),"mono"]
+    ]);
+    const rh=selected.rhinoRecord;
+    facts("site-rhino",rh ? [
+      ["검사 상태",by(rh.status,stateNames)],["건물 솔리드",num(rh.solid)?format(rh.solid)+"동":"미측정"],
+      ["입체 메시",num(rh.meshes)?format(rh.meshes)+"개":"미측정"],
+      ["저장 파일",num(rh.fileBytes)?format(rh.fileBytes)+" B":"미측정"],
+      ["검사 근거",val(rh.reason,"미확인")]
+    ] : [["검사 상태","일치하는 Rhino 파일 검사 기록이 없습니다."]]);
+    const skp=selected.sketchupRecord;
+    facts("site-sketchup",skp ? [
+      ["별도 검사 상태",by(skp.status,stateNames)],["건물 솔리드",num(skp.solid)?`${format(skp.solid)}동`:"미측정"],
+      ["재열기 지형 면",num(skp.triangles)?`${format(skp.triangles)}개`:"미측정"],
+      ["저장 파일",num(skp.skpBytes)?`${format(skp.skpBytes)} B`:"미측정"],
+      ["기록된 검사 시간",num(skp.seconds)?`${format(skp.seconds,2)}초`:"미측정"],
+      ["비교 모델 SHA-256",val(skp.modelSha256),"mono"],["검사 근거",val(skp.reason,"입력 지문 대조 일치")]
+    ] : [["별도 검사 상태","이 표본의 일치하는 별도 저장·재열기 기록이 없습니다."],
+      ["수집 기록의 검사 상태",by(selected.reportedSketchupStatus,stateNames)]]);
+    table("site-queries",["자료원","조회 상태","건수","조회 시간","근거"],arr(selected.queries).map(row=>[
+      val(row.source),by(row.state,stateNames),num(row.count)?format(row.count):"미확인",
+      num(row.seconds)?`${format(row.seconds,2)}초`:"미측정",val(row.evidence,"기록 없음")
+    ]),selected.state==="deferred" ? "공통 사전 점검에서 장애를 확인해 이 표본의 자료별 조회를 진행하지 않았습니다." :
+      "이 표본의 자료 조회 내역이 아직 기록되지 않았습니다.");
+    const warnings=[...arr(selected.warnings),...arr(selected.dataGaps),...arr(selected.failedSources).map(source=>`조회 실패 · ${source}`),
+      ...arr(selected.limits)];
+    if (selected.error) warnings.unshift(`실행 결과 코드 · ${selected.error}`);
+    list("site-warnings",warnings,"별도 경고 기록 없음");
+    table("site-files",["파일","바이트","SHA-256"],arr(selected.files).map(row=>[
+      val(row.name),num(row.bytes)?format(row.bytes):"미확인",val(row.sha256)
+    ]),"이 표본의 파일 지문 기록이 없습니다.");
+  }
+  function update() {
+    const keyword=query.value.trim().toLowerCase();
+    visible=all.filter(row=>{
+      const mode=filterStatus.value;
+      const status=mode===""||mode==="generated"&&["generated","verified"].includes(row.state)||
+        mode==="verified"&&row.sketchupStatus==="verified"||mode==="gap"&&(row.dataGap||row.state==="missing")||
+        mode==="failed"&&row.state==="failed"||mode==="skp-failed"&&row.sketchupStatus==="failed"||mode==="held"&&row.state==="held"||
+        mode==="deferred"&&row.state==="deferred"||
+        mode==="pending"&&["pending","running"].includes(row.state)||mode==="unverified"&&row.fieldStatus!=="verified";
+      return status&&(!filterKind.value||row.kind===filterKind.value)&&[row.id,row.label,by(row.kind,kindNames)].join(" ").toLowerCase().includes(keyword);
+    });
+    selected=visible.includes(selected)?selected:visible[0];
+    render();
+  }
+  function fromHash() {
+    if (!location.hash.startsWith("#sample=")) return;
+    let id;
+    try {id=decodeURIComponent(location.hash.slice(8));} catch {return;}
+    const row=all.find(item=>item.id===id);
+    if (!row) return;
+    filterKind.value=filterStatus.value=query.value="";
+    selected=row;
+    update();
+    get("samples").scrollIntoView();
+  }
+  query.addEventListener("input",update);
+  filterKind.addEventListener("change",update);
+  filterStatus.addEventListener("change",update);
+  window.addEventListener("hashchange",fromHash);
+  update();
+  get("report").hidden=false;
+  requestAnimationFrame(fromHash);
+}
+try { report(JSON.parse(get("field-data").textContent)); }
+catch {
+  get("problem").hidden=false;
+  get("problem").textContent="전국 표본 기록을 읽을 수 없습니다. 원본 검증결과.json으로 보고서를 다시 생성하세요.";
+}
+</script>
+</body>
+</html>
