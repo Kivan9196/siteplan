@@ -303,3 +303,6 @@
 !/jijeokdo/order_form.py
 !/tests/test_ole_picture.py
 !/tests/test_order_form.py
+!/docs/OUTPUTS.md
+!/docs/images/options.png
+!/docs/images/inputs.png
