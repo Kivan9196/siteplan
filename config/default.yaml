@@ -94,7 +94,7 @@ extras:
   aerial: false
   shot3d: false
 shot3d:
-  directions: diagonal
+  directions: compass
   pitch: -45
   margin: 1.25
   size:

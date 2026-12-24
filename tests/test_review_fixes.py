@@ -241,7 +241,7 @@ class BuildTests(unittest.TestCase):
 
     def test_app_identity(self):
         self.assertEqual(app.APP, '지적도 및 대지 생성')
-        self.assertEqual(__version__, '1.19.0-rc10')
+        self.assertEqual(__version__, '1.24.0-rc4')
 
     def test_app_opens_latest_numbered_output(self):
         with tempfile.TemporaryDirectory() as td:

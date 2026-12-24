@@ -285,14 +285,27 @@ class Settings(tk.Toplevel):
         r=self.row(f,'생년월일')
         self.birth=self.entry(r,'birth',14,False,True)
         ttk.Label(r,text='  사용 목적   ').pack(side='left')
-        self.purpose=self.entry(r,'purpose')
-        ttk.Label(f,text='생년월일 8자리(YYYYMMDD) · 사용 목적은 사이트 목록의 문구로 입력하세요.\n저장된 생년월일은 비워 두면 유지합니다. 자동 입력을 끄고 저장하면 신청서 정보가 삭제됩니다.',
+        from .order_form import OPTIONS
+        self.purpose=ttk.Combobox(r,textvariable=self.vars['purpose'],values=OPTIONS,width=28)
+        self.purpose.pack(side='left',fill='x',expand=True)
+        self.submit_check=ttk.Checkbutton(self.row(f),text='로그인 후 수치지도 자동 신청 · 다운로드',
+                                         variable=self.vars['auto_submit'])
+        self.submit_check.pack(side='left')
+        self.review=False
+        self.review_btn=self.button(self.submit_check.master,'준수사항 다시 확인',self.review_terms)
+        ttk.Label(f,text='생년월일 8자리(YYYYMMDD) · 사용 목적은 목록에서 선택하세요.\n자동 신청은 저장 시 승인한 준수사항이 같을 때만 동의와 제출을 진행합니다.\n저장된 생년월일은 비워 두면 유지합니다. 자동 입력을 끄고 저장하면 신청서 정보가 삭제됩니다.',
                   style='Help.TLabel',wraplength=610).pack(anchor='w',pady=(8,0))
         self.toggle()
 
+    def review_terms(self):
+        self.review=True
+        self.notice.set('저장하고 닫기를 누르면 최신 준수사항을 다시 확인합니다.')
+
     def toggle(self):
-        for widget in (self.birth,self.purpose):
+        for widget in (self.birth,self.purpose,self.submit_check,self.review_btn):
             widget.configure(state='normal' if self.get('auto') else 'disabled')
+        if not self.get('auto'):
+            self.vars['auto_submit'].set(False)
 
     def key(self):
         val=self.get('key').strip()
@@ -474,7 +487,7 @@ class Settings(tk.Toplevel):
             r=self.row(f,name,22)
             ttk.Label(r,text=hint,style='Help.TLabel',wraplength=405).pack(side='left')
         f=self.card('내가 선택하는 자료','DXF·SHP·GLB·CSV·XLSX와 도곽을 로컬에서 읽습니다. 자료 안의 회사명, 주소, 소유 정보가 결과에 포함될 수 있습니다.')
-        ttk.Label(f,text='브이월드 3D 건물 저장과 조감도 캡처는 기본으로 꺼져 있습니다. 사용 권한을 확인한 뒤 선택해주세요. 2D 연결 확인으로 3D 저장 권한을 확인할 수는 없습니다.',
+        ttk.Label(f,text='03 도면의 조감도와 항공사진은 기본 선택이고 3D 건물 형상 저장은 별도 선택입니다. 사용 권한을 확인한 뒤 선택해주세요. 2D 연결 확인으로 3D 저장 권한을 확인할 수는 없습니다.',
                   wraplength=605,style='Help.TLabel').pack(anchor='w',pady=(8,0))
         self.button(self.row(f),'자료 폴더 지정',lambda:self.show(3))
 
@@ -524,7 +537,29 @@ class Settings(tk.Toplevel):
             if not self.app._can_run():
                 return
             d=self.values()
-            if d['auto'] and (not self.before['auto'] or d['birth']!=self.before['birth'] or d['purpose']!=self.before['purpose']) and not messagebox.askokcancel(
+            d['notice']=self.before['notice']
+            if d['auto'] and d['auto_submit'] and (
+                    not self.before['auto_submit'] or self.review or d['birth']!=self.before['birth']
+                    or d['purpose']!=self.before['purpose']):
+                from . import order_form
+                if d['purpose'] not in order_form.OPTIONS:
+                    raise ValueError('사용 목적을 목록에서 선택하세요.')
+                p.validate(dict(d,auto_submit=False))
+                text=order_form.current_terms()
+                sign=order_form.digest(text)
+                if (self.review or not self.before['auto_submit'] or sign!=d['notice'] or d['birth']!=self.before['birth']
+                        or d['purpose']!=self.before['purpose']):
+                    if not messagebox.askyesno('국토정보플랫폼 · 수치지도 자동 신청',
+                            '현재 전용 창의 로그인 계정으로 수치지도 DXF만 신청합니다.\n'
+                            '생년월일과 사용 목적을 Windows 계정으로 암호화해 이 PC에 저장합니다.\n'
+                            f"사용 목적  ·  {d['purpose']}\n\n[국토정보플랫폼 준수사항]\n{text}\n\n"
+                            '위 내용에 동의하며, 이후 이 PC에서 수치지도를 받을 때 같은 준수사항에 자동으로 동의하고 '
+                            '입력값을 전송해 다운로드할까요?\n\n문구가 바뀌면 자동 제출을 멈춥니다. '
+                            '자동 신청을 끄고 저장하면 철회됩니다. 계정을 바꿀 때 먼저 끄세요.',
+                            parent=self,default=messagebox.NO):
+                        return
+                    d['notice']=sign
+            elif d['auto'] and (not self.before['auto'] or d['birth']!=self.before['birth'] or d['purpose']!=self.before['purpose']) and not messagebox.askokcancel(
                     '신청서 입력값 저장 · 선택','수치지형도 신청서 작성에 생년월일·사용 목적을 씁니다. 이 PC에 Windows 계정으로 암호화해 저장하고 신청 때 국토정보플랫폼 페이지에 입력합니다.\n\n'
                     '선택을 끄고 저장하거나 설정을 초기화하면 삭제합니다. 거절해도 직접 입력할 수 있습니다. 사이트 동의·제출은 직접 진행하세요.\n\n저장과 자동 입력을 켤까요?',default=messagebox.CANCEL,parent=self):
                 return

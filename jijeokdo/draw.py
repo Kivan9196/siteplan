@@ -400,6 +400,10 @@ def set_view(doc):
             if e.dxftype() == 'LWPOLYLINE':
                 for x, y, *_ in e.get_points():
                     ax.append(x); ay.append(y)
+            elif e.dxftype()=='OLE2FRAME':
+                b=e.bbox()
+                ax.extend((b.extmin.x,b.extmax.x))
+                ay.extend((b.extmin.y,b.extmax.y))
             elif e.dxftype() in ('TEXT', 'INSERT'):
                 ax.append(e.dxf.insert.x); ay.append(e.dxf.insert.y)
         except Exception:
@@ -448,7 +452,7 @@ def place_sheet(doc, cfg, target, scale, rot, at_xy, attribs, wlabels, base,
     회전해 앉힌 뒤 XCLIP 한다. 블록 하나를 여러 도곽이 같이 쓴다(base = 블록 기준점).
 
     여러 대지일 때 전체 도곽과 개별 도곽이 같은 지도 블록을 다른 위치·회전으로 쓴다
-    
+
     """
     msp = doc.modelspace()
     sh = cfg['sheet']
@@ -558,7 +562,7 @@ def place_blank_sheet(doc, cfg, scale, at_xy, attribs):
     return frame_rect(cfg, at_xy, scale)
 
 
-def image_grid(doc, fr, items, SHEET, layer, text_layer, style, cols=2):
+def image_grid(doc, fr, items, SHEET, layer, text_layer, style, cols=2, *, link=True):
     """프레임 안에 그림을 격자로 놓는다. items: [(그림 파일, 제목)]. 그림 비율은 지킨다."""
     from . import aerial
     from PIL import Image
@@ -580,7 +584,8 @@ def image_grid(doc, fr, items, SHEET, layer, text_layer, style, cols=2):
         cx = fr[0] + m + c * (cw + m) + cw / 2
         top = fr[3] - m - r * (ch + cap + m)
         box_ = (cx - w / 2, top - cap - h, cx + w / 2, top - cap)
-        aerial.place_image(doc, path, box_, layer)
+        if link:
+            aerial.place_image(doc, path, box_, layer)
         boxes.append((path, box_))
         add_label(doc.modelspace(), title, cx, top - cap / 2, 3.5 * SHEET, text_layer, style)
     return boxes

@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 # Sidewalks, road paint and street furniture from data['streets'] (see streets.py).
 # Elements the user left out arrive empty; their tag group is not created.
+require_relative 'forest'
 module JijeokStreets
   extend self
   WALK = '#C9C3B6'
@@ -104,6 +105,7 @@ module JijeokStreets
     trees = f.fetch('trees', [])
     unless trees.empty?
       ents = group['26'].entities
+      lod = SitePlanForest.plan(data)
       distant = SitePlanCost.indices(plan,'street_trees')
       trees.each_with_index do |(x, y, z), i|
         row = registered_trees[i]
@@ -116,8 +118,17 @@ module JijeokStreets
         tr = Geom::Transformation.translation(pt([x, y, z])) *
              Geom::Transformation.rotation(ORIGIN, Z_AXIS, (i * 47 % 360).degrees) * scale
         low = distant.include?(i)
-        instance = ents.add_instance(low ? SitePlanCost.tree(model, diameter: diameter) : tree_definition(model, diameter), tr)
-        instance.material = LEAVES[i % LEAVES.size]
+        item = lod && lod['trees']['street_trees'].fetch(i)
+        shape = if low
+                  SitePlanCost.tree(model,diameter:diameter)
+                elsif item
+                  SitePlanForest.definition(model,lod,item)
+                else
+                  tree_definition(model,diameter)
+                end
+        instance = ents.add_instance(shape,tr)
+        instance.material = item ? '#'+item['color'] : LEAVES[i % LEAVES.size]
+        SitePlanForest.stamp(instance,item) if item
         if row
           instance.name = "가로수 · #{row['species']}"
           instance.layer = model.layers.add(diameter ? '26_가로수 측정 치수' : '26_가로수 등록 위치·수종')

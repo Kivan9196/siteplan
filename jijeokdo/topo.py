@@ -12,7 +12,7 @@ S = 1000.0
 NUM = re.compile(r'^\s*[xX×]?\s*(-?\d+(?:\.\d+)?)\s*$')
 
 
-def _entities_dxf(path):
+def _entities_dxf(path, comparison=None):
     import ezdxf
     d = ezdxf.readfile(path)
     lines, spots, texts = [], [], []
@@ -54,16 +54,20 @@ def _entities_dxf(path):
                         texts.append((p.x, p.y, float(m.group(1))))
         except Exception:
             pass
+    if comparison is not None:
+        comparison.capture(d, lines, spots or texts)
     return lines, spots, texts
 
 
-def read_dir(topo_dir):
+def read_dir(topo_dir, comparison=None):
     """폴더 안 수치지형도 DXF 를 모두 읽는다(원 좌표). NGI 는 ngi.py 가 DXF 로 바꿔 둔 것을 읽는다."""
     lines, spots, texts, files = [], [], [], []
     for fp in sorted(glob.glob(os.path.join(topo_dir, '**', '*.dxf'), recursive=True)):
         try:
-            a, b, c = _entities_dxf(fp)
+            a, b, c = _entities_dxf(fp, comparison)
         except Exception:
+            if comparison is not None:
+                comparison.errors += 1
             continue
         if a or b or c:
             files.append(os.path.basename(fp))
@@ -103,11 +107,11 @@ def pick_crs(raw, center5186):
     return best
 
 
-def load(topo_dir, org, center5186, clip_cad=None, log=print):
+def load(topo_dir, org, center5186, clip_cad=None, log=print, *, comparison=None):
     """작업본 좌표(mm)로 옮긴 등고선·표고점. clip_cad(shapely) 를 주면 그 안만.
     돌려주는 것: {'contours': [(LineString, z, layer)], 'spots': [(x, y, z)], 'crs': 이름, 'files': [...]}"""
     from shapely.geometry import LineString, Point
-    raw = read_dir(topo_dir)
+    raw = read_dir(topo_dir, comparison)
     if not raw['lines'] and not raw['spots']:
         return None
     name, fx, d = pick_crs(raw, center5186)

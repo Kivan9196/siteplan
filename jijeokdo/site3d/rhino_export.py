@@ -50,6 +50,8 @@ def export_model(source, output=None, *, ortho=None, require_detail=False, level
         raise ValueError('대지모델링 폴더의 model.json을 선택하세요.')
     if not source.with_name('ground.png').is_file():
         raise ValueError('model.json과 같은 폴더에 지형 지도 ground.png가 필요합니다.')
+    if ortho and json.loads(source.read_bytes()).get('scene_mode','legacy') != 'legacy':
+        raise ValueError('기존 결과의 대지 표현은 유지됩니다. 다른 영상을 쓰려면 영상 투영으로 다시 생성하세요.')
     name = '대지모델_영상내장.3dm' if ortho else '대지모델.3dm'
     options = None
     if level is not None:
@@ -127,8 +129,11 @@ def direct_result(folder, spec, args, *, rules=()):
     if not args.reopen:
         from .rhino_auto import generate
         path = generate(folder,folder.parent.parent,rules)
-    ortho = getattr(args,'ortho',None)
-    if getattr(args,'photo',False) or getattr(args,'ngii_ortho',False):
+    # A new scene resolves imagery before 3DM generation. Reopening a scene
+    # must not fetch another image or overwrite the baked ground material.
+    legacy = spec.get('scene_mode','legacy') == 'legacy'
+    ortho = getattr(args,'ortho',None) if legacy else None
+    if legacy and (getattr(args,'photo',False) or getattr(args,'ngii_ortho',False)):
         from .ortho import receive
         ortho = receive(folder,spec,getattr(args,'ngii_ortho',False),output='3DM')
     if ortho:

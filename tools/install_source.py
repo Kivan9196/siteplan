@@ -43,7 +43,7 @@ def inventory(root):
 def main():
     root = Path(sys.executable).resolve().parent
     base = Path(os.environ['LOCALAPPDATA'])/'지적도 및 대지 생성'
-    if root.parent != base.resolve() or root.name != 'source-119rc10' or sys.version_info[:3] != (3,12,16):
+    if root.parent != base.resolve() or root.name != 'source-124rc4' or sys.version_info[:3] != (3,12,16):
         raise RuntimeError('이 스크립트는 setup.bat에서 전용 Python으로만 실행하세요.')
     manifest = (ROOT/'dependencies.json').read_bytes()
     key = hashlib.sha256(manifest).hexdigest()

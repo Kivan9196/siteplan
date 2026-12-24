@@ -400,6 +400,8 @@ def plan(data, mode='balanced', *, closed=False):
         raise ValueError('대지 모델 데이터 형식을 확인하세요.')
     site = _site(data)
     protection = Protection(data, site)
+    from . import forest
+    foliage = forest.plan(data,protection)
     ledger = Ledger(site)
     elements = data.get('elements')
     want = lambda key: not isinstance(elements, list) or key in elements
@@ -408,7 +410,7 @@ def plan(data, mode='balanced', *, closed=False):
     furniture = _dict(street.get('furniture'))
     sources = dict(lights=furniture.get('lights'), street_trees=furniture.get('trees'), park_trees=protection.detail.get('trees'))
     repetitions, placements, reasons = {kind: [] for kind in FURNITURE}, [], Counter()
-    for kind,(before, light) in FURNITURE.items():
+    for kind,(standard, light) in FURNITURE.items():
         if not want(kind):
             continue
         for i, row in enumerate(_seq(sources[kind])):
@@ -417,6 +419,13 @@ def plan(data, mode='balanced', *, closed=False):
             distance = point.distance(site) if point is not None and site is not None else None
             margin = 2.6 if kind == 'park_trees' else 2.
             reason = '배치 좌표 미확인' if point is None else protection.reason(point, margin)
+            before = standard
+            if foliage is not None and kind in foliage['trees']:
+                record = foliage['trees'][kind][i]
+                definition = foliage['definitions'][record['key']]
+                before = len(definition['faces']) + definition['trunk'][2] + 2
+                if record['tier'] != 'far':
+                    reason = reason or record['protected'] or '도시 상세 수목 350m 이내'
             change = mode == 'balanced' and reason is None
             if change:
                 repetitions[kind].append(i)

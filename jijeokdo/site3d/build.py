@@ -339,6 +339,8 @@ def build(spec,site,parcel_rows=None,*,actual_args=None):
         road_polygons.append(strip)
     from jijeokdo.site3d.bodies import footprint
     data['roadFootprint'] = footprint(road_polygons,CENTER)
+    if spec.get('scene_mode') in ('geometry','projection'):
+        data['greenFootprint'] = footprint(layers['parks'],CENTER)
     print('도로 규칙',data['streets']['stats'],flush=True)
     # The water entity owns its color. Unconfirmed or disabled water never becomes a raster fill.
     paint.finish({**layers, 'water': []},site,data['contours'],CENTER,OUT)

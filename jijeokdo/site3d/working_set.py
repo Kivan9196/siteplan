@@ -45,12 +45,17 @@ def prepare(source,selection=None):
             raise ValueError('모델에 없는 구역입니다.')
         if d.get('glbBuildings',{}).get('items'):
             raise ValueError('GLB 상세 모델은 전체 범위 경량화만 지원합니다.')
-        keep=set()
+        keep=set(d.get('cityDetail',{}).get('specialIds',[]))
         for b in d['buildings']:
             if (b.get('target') or b.get('manual') or b.get('locked') or district(b) in selection
                     or site.distance(polygon(b['loops']))<=cost_plan.PROTECTED_DISTANCE):
                 keep.add(b['id'])
         d['buildings']=[b for b in d['buildings'] if b['id'] in keep]
+        indices={str(b['id']):i for i,b in enumerate(d['buildings'])}
+        for item in (d.get('facades') or {}).get('items',[]):
+            if item['buildingId'] not in indices:
+                raise ValueError('사진을 연결한 건물이 제외됩니다. 전체 범위 경량화를 선택하세요.')
+            item['index']=indices[item['buildingId']]
     # Assign whole objects, not cut solids. Never renumber survey arrays independently.
     sets=locations(d)
     street=d['streets']
@@ -113,6 +118,8 @@ def generate(src,formats,selection=None,reuse=True):
                 shutil.copyfile(src/asset,work/asset)
         history.store(work,'model.json',d)
         history.store(work,'input.json',spec)
+        from . import city_detail
+        city_detail.write_inventory(work,d)
         provenance(work,d)
         if '3dm' in formats:
             export_model(work/'model.json')

@@ -125,6 +125,108 @@ def article_rate(t, zone, label, title):
             return n
 
 
+HOUSING = ('아파트', '연립주택', '다세대주택')
+RESIDENTIAL = ('UQA111', 'UQA112', 'UQA121', 'UQA122', 'UQA123', 'UQA130')
+
+
+def _setback_row(table, use):
+    """Read one ordinary housing row, preserving the table columns across wrapped lines."""
+    import html
+    values = []
+    for block in re.split(r'[├└]', html.unescape(table)):
+        rows = [line.split('│')[1:-1] for line in block.splitlines() if line.count('│') >= 3]
+        if not rows:
+            continue
+        if len({len(row) for row in rows}) != 1:
+            return None
+        columns = [re.sub(r'\s+', '', ''.join(col)) for col in zip(*rows)]
+        label, amounts = columns[0], columns[-1]
+        if not re.match(r'^(?:[가-힣]\.)?공동주택', label):
+            continue
+        # Commercial area exemptions are irrelevant only in the residential zones
+        # accepted by fetch_setback. Never interpret floor/area thresholds as distances.
+        if any(columns[1:-1]) or not re.fullmatch(
+                r'(?:[가-힣]\.)?공동주택(?:\(기숙사를?제외한다\)|[.(,]?다만,?상업지역[^0-9]*(?:제외한다|제외)[.)]*|\(상업지역[^0-9]*제외한다\))?',label):
+            return None
+        amounts = amounts.replace('·','ㆍ').replace('•','ㆍ')
+        cells = re.split(r'(?=(?:아파트|연립주택|다세대주택)[:：])', amounts)
+        for cell in cells:
+            part = cell.strip('ㆍ')
+            if not part.startswith(use):
+                continue
+            # The UI's apartment option explicitly excludes urban-type housing.
+            if use=='아파트':
+                part=re.sub(r'단,도시형생활주택\(아파트형\)은\d+(?:\.\d+)?미터이상$','',part)
+            hit = re.fullmatch(use + r'[:：](\d+(?:\.\d+)?)(?:미터|m)(?:이상)?',part)
+            if not hit:
+                return None
+            values.append(float(hit[1]))
+    if len(values) == 1 and 0 < values[0] <= 6:
+        return values[0]
+
+
+def parse_setback(text, annex, use):
+    """Require both separately headed tables in the same municipal annex."""
+    if use not in HOUSING:
+        return None
+    title = re.sub(r'\s+','',_plain(text.split('<PRE>')[0]))
+    if not re.search(r'별표0*' + str(int(annex)) + r'(?!\d|의)', title) or '대지안의공지' not in title:
+        return None
+    tables = re.findall(r'<p\b[^>]*>([^<>]{1,180})\s*<div\b[^>]*>\s*<pre>(.*?)</pre>',text,re.I|re.S)
+    pair = []
+    for heading, table in tables:
+        expected = ('1.건축선으로부터','2.인접대지경계선으로부터')
+        if len(pair)>=2 or not re.sub(r'\s+','',heading).startswith(expected[len(pair)]):
+            return None
+        value = _setback_row(table,use)
+        if value is None:
+            return None
+        pair.append(value)
+    return tuple(pair) if len(pair)==2 else None
+
+
+def fetch_setback(pnu, addr, zone, use, timeout=7):
+    """Follow only matching 토지이음 건축선 → 대지안의 공지 (K2) annex links."""
+    from urllib.parse import urlencode
+    from .ordinance import norm
+    if not re.fullmatch(r'[0-9]{19}',pnu or '') or zone not in RESIDENTIAL or use not in HOUSING:
+        return None
+    q = urlencode(dict(ucodes=zone,sggcd=pnu[:5],pnu=pnu,carGbn='K2'))
+    index = _read(GY_URL.replace('UseGY','UseKD')+'?'+q,timeout)
+    choices = {}
+    for block in re.findall(r'<p\b[^>]*>.*?</p>',index,re.S|re.I):
+        call = re.search(r'show_detail\(this,\s*([^)]+)\)',block)
+        args = re.findall(r"'(\w*)'",call[1]) if call else []
+        if len(args)!=8 or args[2]!='1' or args[5:]!=[zone,'CAR','K2']:
+            continue
+        law, jo, _, date = args[:4]
+        if not re.fullmatch(r'\d{14}',law) or law[:5] not in (pnu[:5],pnu[:4]+'0',pnu[:2]+'000'):
+            continue
+        if not re.fullmatch(r'\d{4}00',jo) or not re.fullmatch(r'\d{8}',date):
+            continue
+        title = _plain(block)
+        local = re.search(r'([가-힣]+(?:시|군|구))\s*건축\s*조례\s*별표\s*(\d+)\b',title)
+        if not local or int(local[2])!=int(jo[:4]) or not re.search(r'대지\s*안의\s*공지',title):
+            continue
+        if norm(local[1]) not in norm(addr).split():
+            continue
+        choices[tuple(args)] = local[1]
+    if len({(a[0],a[1]) for a in choices})!=1:
+        return None
+    latest = max(a[3] for a in choices)
+    current = [a for a in choices if a[3]==latest]
+    if len(current)!=1:
+        return None
+    args = current[0]
+    keys = 'law_cd jo_no byul_yn exec_dt order_no ucode tbl_gbn car_gbn'.split()
+    url = GY_URL.replace('UseGY','LawCont')+'?'+urlencode(dict(zip(keys,args)))
+    annex = int(args[1][:4])
+    pair = parse_setback(_read(url,timeout),annex,use)
+    if pair:
+        source = f'토지이음 {choices[args]} 건축 조례 별표 {annex} · {use} · {latest[:4]}.{latest[4:6]}.{latest[6:]}'
+        return pair,source
+
+
 def fetch_gy(pnu, zone_codes, timeout=20):
     """요약표와 같은 지역의 기본 조문을 항목별로 대조한다."""
     from http.client import HTTPException
@@ -227,9 +329,8 @@ def to_cad_lines(p, site_area_m2=None, today=None, setback=None):
     L.append('도시계획시설 : ' + (' / '.join(p['도시계획시설']) if p['도시계획시설'] else '해당없음(확인 필요)'))
     L.append('건폐율 : ' + (f'{p["건폐율"]}%' if p['건폐율'] else '조례 확인 필요'))
     L.append('용적률 : ' + (f'{p["용적률"]}%' if p['용적률'] else '조례 확인 필요'))
-    sb = setback or (6, 3)
-    L.append(f'건축선으로부터 대지안의 공지 {sb[0]}m')
-    L.append(f'인접대지경계선으로부터 대지안의 공지 {sb[1]}m')
+    from .ordinance import setback_lines
+    L.extend(setback_lines(setback))
     L.append(f'※ 출처 : 토지이음, 조회 {d}. 법적 확정값 아님')
     return L
 

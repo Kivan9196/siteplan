@@ -16,7 +16,11 @@ EXTRACT = '08_사업지형_추출용'
 SITE = '01_현황지형'
 ROAD = '01_도로'
 BLOCK = '01_블록'
-GROUND = (SITE, ROAD, BLOCK)
+GREEN = '01_녹지'
+GROUND = (SITE, ROAD, BLOCK, GREEN)
+PALETTE = {SITE:'EAB678', BLOCK:'D7D2C5', ROAD:'626A73', GREEN:'90AF84'}
+PAVING = 'C9C3B6'
+MARKINGS = {'yellow':'E3B23C','blue':'3C6FB4','white':'F1F1EC'}
 WALK = '22_보도 (폭원 규칙·정밀도로)'
 MEDIAN = '20_중앙분리대'
 FENCE = '24_가드레일'
@@ -24,11 +28,13 @@ BUMP = '24_과속방지턱'
 PAINT = '23_노면표시'
 UNDER = '27_지하차도 진입부 추정'
 DECK = '14_고가·교량 추정 상판'
+PIER = '35_교량 교각'
+PARAPET = '36_교량 방호벽'
 WATER = '28_수면'
 BORDER = '04_사업대지'
 SKIRT = '19_건물 지면 접합부'
 # Visual defaults, not surveyed construction sections.
-THICKNESS = {SITE:.30, BLOCK:.30, ROAD:.20, WALK:.20, PAINT:.012,
+THICKNESS = {SITE:.30, BLOCK:.30, GREEN:.30, ROAD:.20, WALK:.20, PAINT:.012,
              DECK:.35, BUMP:.08, WATER:.15}
 
 
@@ -78,6 +84,16 @@ def road_mask(d):
         if len(line)>=4 and line[0][:2]==line[-1][:2]:
             roads.append(_ring(line))
     return _mask(roads)
+
+
+def green_mask(d):
+    # Current models record complete clipped polygons including holes. In older
+    # snapshots only recover closed, non-degenerate planning boundaries.
+    if 'greenFootprint' in d:
+        return _mask(Polygon(r[0],r[1:]) for r in d['greenFootprint'] if r)
+    loops = [r for r in (d.get('linework') or {}).get('parks',[])
+             if len(r) >= 4 and r[0][:2] == r[-1][:2]]
+    return _rings(loops)
 
 
 def _triangles(poly):
@@ -152,9 +168,21 @@ def terrain(d, tiles=None):
         else:
             outside.append(g)
             lookup.append(i)
+    # Road priority is intentional. A park boundary may also include streets.
+    geometric = d.get('scene_mode') == 'geometry'
+    green = green_mask(d) if geometric else Polygon()
+    blocks, parents = [], []
     for j,road,g in _cut(outside,roads):
         i = lookup[j]
-        buckets[ROAD if road else BLOCK,patches.get(i)].append((i,g))
+        if road or green.is_empty:
+            buckets[ROAD if road else BLOCK,patches.get(i)].append((i,g))
+        else:
+            blocks.append(g)
+            parents.append(i)
+    if blocks:
+        for j,park,g in _cut(blocks,green):
+            i = parents[j]
+            buckets[GREEN if park else BLOCK,patches.get(i)].append((i,g))
     check = np.zeros(len(tris))
     for (layer,tile),values in buckets.items():
         def stream():
@@ -164,8 +192,9 @@ def terrain(d, tiles=None):
                 else:
                     for ring in _triangles(poly):
                         yield src,list(_project(tris[src].tolist(),ring))
-        for body in slabs(layer, {SITE:'사업대지 지반',BLOCK:'블록',ROAD:'도로'}[layer],
-                          stream(), 'B6AD9F' if layer!=ROAD else '797D80', THICKNESS[layer],
+        color = PALETTE[layer] if geometric else ('B6AD9F' if layer!=ROAD else '797D80')
+        for body in slabs(layer, {SITE:'사업대지 지반',BLOCK:'블록',ROAD:'도로',GREEN:'공원·녹지 계획 경계'}[layer],
+                          stream(), color, THICKNESS[layer],
                           support='ground', textured=True):
             body['tile'] = tile
             pts = np.asarray(body['p'])[:,:2]
@@ -367,6 +396,22 @@ def _batches(faces,refs):
         yield 'ground', faces[offset:]
 
 
+def surface_batches(data, role, color=None, *, projected=False):
+    """One partition for both exporters and the projected texture.
+
+    Never drape surfaces that belong to a deck, tunnel or unknown support.
+    The source lists and their indices stay intact for DXF, grade and undo.
+    """
+    st = data.get('streets') or {}
+    faces = st.get(role, []) if color is None else st.get(role, {}).get(color, [])
+    refs = [r for r in st.get('supported_outputs', [])
+            if r['role'] == role and r.get('color') == color]
+    for support, batch in _batches(faces, refs):
+        bake = data.get('scene_mode') == 'projection' and support == 'ground'
+        if bake == projected:
+            yield support, batch
+
+
 def median_sections(lines):
     """Avoid overlapping paired strips on opposite surveys of a narrow median."""
     used = set()
@@ -424,8 +469,14 @@ def features(d):
         for name,line,width in median_sections(info.get('median',[])):
             yield from ribbon(MEDIAN,name,line,'B9B8B1',width,.80,top_width=width*16/30)
     if want('decks'):
+        depths, parts = {}, []
+        if (d.get('cityDetail') or {}).get('enabled') and d.get('civil21'):
+            from .civil21 import details
+            depths, parts = details(d)
         for support,rows in _batches(info.get('decks',[]),info.get('deck_sources',[])):
-            yield from slabs(DECK,'교량 상판',enumerate(rows),'80858A',THICKNESS[DECK],support)
+            title = '교량 상판 · 지정 두께' if support in depths else '교량 상판'
+            yield from slabs(DECK,title,enumerate(rows),'80858A',depths.get(support,THICKNESS[DECK]),support)
+        yield from parts
     if want('underpass'):
         for i,row in enumerate(d.get('underpasses',[])):
             for key,title,c in [('floor','경사로','535D67'),('walls','옹벽','A7A49E'),
@@ -439,7 +490,7 @@ def features(d):
                     yield from panels(UNDER,label,faces,c,.20,row.get('supportId'))
     if want('walk'):
         for key,title in [('walk_rule','폭원 규칙'),('walk_hd','정밀도로지도'),('walk_edge','경계·교통섬')]:
-            for support,rows in _batches(st.get(key,[]),refs[key,None]):
+            for support,rows in surface_batches(d,key):
                 # Ramp ends may be lowered. Reuse the original curb toe at the boundary.
                 base = {}
                 for poly in rows:
@@ -448,11 +499,11 @@ def features(d):
                             if a[:2]==b[:2] and .001<=abs(b[2]-a[2])<=.201:
                                 base[tuple(a[:2])] = min(a[2],b[2])
                 yield from slabs(WALK,'보도 · '+title,enumerate(p for p in rows if len(p)==3),
-                                 'C9C3B6',THICKNESS[WALK],support,base=base)
+                                 PAVING,THICKNESS[WALK],support,base=base)
     for key in ('mark_rule','mark_hd'):
         for color,faces in st.get(key,{}).items():
-            c = {'yellow':'E3B23C','blue':'3C6FB4'}.get(color,'F1F1EC')
-            for support,rows in _batches(faces,refs[key,color]):
+            c = MARKINGS.get(color,MARKINGS['white'])
+            for support,rows in surface_batches(d,key,color):
                 title = ('정밀 노면표시' if key=='mark_hd' else '폭원 규칙')+' '+color
                 for body in slabs(PAINT,title,enumerate(rows),c,THICKNESS[PAINT],support):
                     body['role'] = key

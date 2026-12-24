@@ -37,6 +37,83 @@ class WorkspaceTests(TestCase):
         self.assertTrue(self.view.status.winfo_ismapped())
         self.assertLessEqual(self.ui.host.winfo_reqwidth(), self.ui.canvas.winfo_width())
 
+    def test_banner_and_automatic_terrain_switch(self):
+        banner = self.ui.banner
+        self.assertEqual(banner.itemcget('version','text'),'v'+app.__version__)
+        self.assertLess(banner.bbox('wordmark')[2],banner.bbox('version')[0])
+        self.assertLess(banner.bbox('version')[2],banner.winfo_width()-315)
+        self.assertTrue(self.view.auto_topo.get())
+        bottom = self.view.name.winfo_rooty()+self.view.name.winfo_height()
+        self.assertGreater(self.view.b_auto_topo.winfo_rooty(),bottom)
+        self.assertLess(self.view.b_auto_topo.winfo_rooty()+self.view.b_auto_topo.winfo_height(),
+                        self.view.fast.winfo_rooty())
+        with patch('jijeokdo.disclosure.authorize',return_value=True), \
+             patch.object(self.view.runner,'start',return_value=False) as start:
+            for args in (['prepare'],['extend'],['model','--parcel-center'],['build','--compare-topo']):
+                self.view.run(args,'test')
+                self.assertIn('--auto-topo',start.call_args.args[0])
+            for args in (['model','--parcel-center','--flat'],['model','--reopen'],['build']):
+                self.view.run(args,'test')
+                self.assertNotIn('--auto-topo',start.call_args.args[0])
+            self.view.b_auto_topo.invoke()
+            self.view.run(['prepare'],'test')
+            self.assertNotIn('--auto-topo',start.call_args.args[0])
+            self.view.run(['build','--compare-topo'],'test')
+            self.assertNotIn('--auto-topo',start.call_args.args[0])
+            self.view.busy(False)
+            self.view.b_compare_auto.invoke()
+            self.assertTrue(self.view.auto_topo.get())
+            self.view.run(['build','--compare-topo','--topo','local'],'test')
+            self.assertNotIn('--auto-topo',start.call_args.args[0])
+
+    def test_compare_is_an_independent_drawing_option(self):
+        self.select(2)
+        view = self.view
+        self.assertTrue(view.ex_compare.get())
+        self.assertTrue(view.ex_aerial.get() and view.ex_3d.get() and view.ex_ole.get())
+        with patch.object(view,'run',return_value=False) as run:
+            for value in (True,False):
+                view.ex_compare.set(value)
+                view.do_build()
+                self.assertEqual('--compare-topo' in run.call_args.args[0],value)
+
+    def test_setback_preview_and_manual_values_do_not_leak(self):
+        self.select(2)
+        v=self.view
+        v.sb_pick.set(app.SB_AUTO)
+        v.show_sb()
+        self.assertEqual((v.sb_road.get(),v.sb_other.get()),('',''))
+        with patch.object(v,'run',return_value=False) as run:
+            v.do_build()
+            self.assertIn('--setback-use',run.call_args.args[0])
+            self.assertNotIn('--setback',run.call_args.args[0])
+            v._sb_job=(v.pick.get().strip(),0,v.sb_use.get())
+            v.log('공지 적용 · 6/6 m · 토지이음 테스트')
+            self.assertEqual((v.sb_road.get(),v.sb_other.get()),('6','6'))
+            v.sb_use.set('연립주택')
+            v.show_sb()
+            self.assertEqual((v.sb_road.get(),v.sb_other.get()),('',''))
+            v.sb_pick.set(app.SB_MANUAL)
+            v._set_sb(3,1.5,editable=True)
+            v.do_build()
+            self.assertIn('3,1.5',run.call_args.args[0])
+
+    def test_photo_options_and_external_override(self):
+        self.select(2)
+        view=self.view
+        with patch.object(view,'run',return_value=False) as start:
+            view.do_build()
+            first=start.call_args.args[0]
+            self.assertTrue({'--aerial','--aerial-sheet','--shot3d','compass'}<=set(first))
+            self.assertNotIn('--no-embed',first)
+            view.ex_ole.set(False)
+            view.ex_aerial.set(False)
+            view.view_mode.set('대지 대각선')
+            view.do_build()
+            other=start.call_args.args[0]
+            self.assertNotIn('--aerial-sheet',other)
+            self.assertTrue({'--no-embed','--no-aerial','diagonal'}<=set(other))
+
     def test_tabs_retain_fields_and_output(self):
         view = self.view
         view.addr.insert(0, '주소')

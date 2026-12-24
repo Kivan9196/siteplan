@@ -69,6 +69,7 @@ def _copy(folder, level=None, mode='wall', correct=False):
                 raise ValueError('자동 보정에는 기존 input.json이 필요합니다.')
             data = json.loads((stage/'model.json').read_bytes())
             history.store(stage,'input.json',dict(center=data['origin'][:2],radius=data.get('radius'),
+                                                  scene_mode=data.get('scene_mode','legacy'),
                                                   bounds=None,output=f'rhino{rhino_versions.target()}',recovered=True))
         if [history.file_hash(stage/p.name) for p in assets]!=before:
             raise ValueError('대지 입력을 복사하는 중 자료가 변경되었습니다.')

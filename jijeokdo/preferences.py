@@ -19,7 +19,7 @@ PATHS=('work','shp','topo','actual')
 DEFAULTS=dict(key='',domain='http://localhost',work='',shp='',topo='',actual='',local_shp=False,
               template='',block='',width=840.,height=594.,frame=[34,42.621,820,538],
               factor=1,north='',north_scale=1.,logo='',logo_block='LOGO',
-              tags=['PROJECT','DWGTITLE','SCALE','PAGE'],birth='',purpose='',auto=False)
+              tags=['PROJECT','DWGTITLE','SCALE','PAGE'],birth='',purpose='',auto=False,auto_submit=False,notice='')
 DEFAULTS.update(dict.fromkeys(outputs.KEYS,''))
 _active=None
 problem=''
@@ -85,9 +85,12 @@ def load():
         values=json.loads(crypt(path.read_bytes(),True))
         if values.get('version')!=1:
             raise ValueError
-        data={k:values.get(k,'') if k in outputs.KEYS else values[k] for k in DEFAULTS}
+        data={k:values.get(k,v) if k in (*outputs.KEYS,'auto_submit','notice') else values[k]
+              for k,v in DEFAULTS.items()}
         if values.get('formChoice')!='fill-only-1':
             data.update(auto=False,birth='',purpose='')
+        if not data['auto'] or values.get('orderChoice')!='topo-online-1' or data['auto_submit'] is not True:
+            data.update(auto_submit=False,notice='')
         if any(not isinstance(data[k],str) or '\0' in data[k] for k in outputs.KEYS):
             raise ValueError
         return data
@@ -148,6 +151,12 @@ def validate(raw):
             raise ValueError('신청서 생년월일을 확인하세요.') from None
     else:
         data['birth']=data['purpose']=''
+    if not data['auto'] or data['auto_submit'] is not True:
+        data.update(auto_submit=False,notice='')
+    else:
+        from .order_form import OPTIONS
+        if data['purpose'] not in OPTIONS or not re.fullmatch('[a-f0-9]{64}',data['notice']):
+            raise ValueError('사용 목적을 목록에서 선택하고 수치지도 준수사항을 확인하세요.')
     if data['local_shp']:
         from .core import find_shapefiles
         files=find_shapefiles(str(location('shp',data)))
@@ -207,7 +216,7 @@ def save(raw):
     outside_source(location('work',values))
     base.mkdir(exist_ok=True,parents=True)
     location('work',values).mkdir(exist_ok=True,parents=True)
-    payload=crypt(json.dumps(dict(values,version=1,formChoice='fill-only-1'),ensure_ascii=False,allow_nan=False).encode())
+    payload=crypt(json.dumps(dict(values,version=1,formChoice='fill-only-1',orderChoice='topo-online-1'),ensure_ascii=False,allow_nan=False).encode())
     with tempfile.NamedTemporaryFile(dir=base,delete=False) as stream:
         tmp=Path(stream.name)
         stream.write(payload)

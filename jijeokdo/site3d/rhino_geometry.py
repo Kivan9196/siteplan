@@ -34,6 +34,23 @@ def mesh(nodes, faces, uv=None, colors=None):
     return m
 
 
+def slab_mesh(body, uv=None, *, sharp=False):
+    """A slab has two triangulated caps followed by perimeter quads.
+
+    Keep smooth terrain normals within each cap. Share the rim *positions*
+    with the wall but not its normals, so side walls don't shade the road
+    or footpath as a rounded bevel. Rhino joins coincident topology on read.
+    """
+    nodes, faces = body['p'], body['f']
+    start = 2 * body['n']
+    if not sharp or not start or start >= len(faces) or uv is not None:
+        return mesh(nodes, faces, uv=uv)
+    rim = {}
+    walls = [[rim.setdefault(i, len(nodes) + len(rim)) for i in face]
+             for face in faces[start:]]
+    return mesh(nodes + [nodes[i] for i in rim], faces[:start] + walls)
+
+
 def surfaces(polys, up=False):
     nodes, faces, lookup = [], [], {}
     for poly in polys:
@@ -109,6 +126,16 @@ def _post(r, h, sides):
 
 def _box(x0, y, z, x1, h):
     return extrusion([[(x0,-y),(x1,-y),(x1,y),(x0,y)]],z,h)
+
+
+def forest_fixture(spec, color):
+    """One closed trunk and one smooth, shared, closed crown in local metres."""
+    r,h,sides = spec['trunk']
+    crown = mesh(spec['nodes'],spec['faces'])
+    trunk = _post(1000*r,1000*h,sides)
+    if not crown.IsSolid or not trunk or not trunk.IsSolid:
+        raise ValueError('Rhino 수목 줄기 또는 수관 입체 확인 실패')
+    return [(trunk,'705946'),(crown,color)]
 
 
 def fixture(kind, color, height, diameter=None, *, light=False):

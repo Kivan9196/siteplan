@@ -1,4 +1,5 @@
 # frozen_string_literal: true
+require_relative 'forest'
 module SitePlanDetail
   extend self
   def layer(model,name,visible=true)
@@ -15,6 +16,8 @@ module SitePlanDetail
 
   # Each part checks the site elements the user kept (elements.py); none listed means all.
   def generate(model,data,plan={})
+    lod = SitePlanForest.plan(data)
+    SitePlanForest.buildings(model,data,lod)
     d = data['detail']
     return unless d
     on = data['elements']
@@ -37,8 +40,17 @@ module SitePlanDetail
     plant.each_with_index do |p,i|
       tr = Geom::Transformation.translation(pt(p).to_a)*Geom::Transformation.scaling(ORIGIN,0.8+0.06*(i%6))
       low = distant.include?(i)
-      o = trees.entities.add_instance(low ? SitePlanCost.tree(model,park:true) : tree_definition(model),tr)
-      o.material = %w[#62835D #74966A #53775D][i%3]
+      item = lod && lod['trees']['park_trees'].fetch(i)
+      shape = if low
+                SitePlanCost.tree(model,park:true)
+              elsif item
+                SitePlanForest.definition(model,lod,item)
+              else
+                tree_definition(model)
+              end
+      o = trees.entities.add_instance(shape,tr)
+      o.material = item ? '#'+item['color'] : %w[#62835D #74966A #53775D][i%3]
+      SitePlanForest.stamp(o,item) if item
       o.set_attribute('siteplan','confidence','estimate')
       o.set_attribute('siteplan','supportId','ground') if data['supports']
       SitePlanCost.stamp(o,i,low)
@@ -75,6 +87,7 @@ module SitePlanDetail
         exits.entities.add_cpoint(pt(p))
         exits.entities.add_text(title,pt(p),[0,0,4.m])
       end
+      return if data.dig('cityDetail','enabled')
       base = layer(model,'18_저층부 구분선 추정',false)
     end
     return unless review

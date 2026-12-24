@@ -11,11 +11,14 @@ import numpy as np
 import rhino3dm as rh
 
 from .rhino_document import Document, ZERO, extrusion
-from .rhino_geometry import detail_mesh, fixture, mesh, point, surfaces
+from .rhino_geometry import detail_mesh, fixture, point, slab_mesh, surfaces
 from . import bodies, confidence
 
 
 class Site(Document):
+    scene_mode = 'legacy'
+    forest_plan = None
+
     def material(self, key):
         if key not in self.materials:
             mat = rh.Material()
@@ -28,7 +31,12 @@ class Site(Document):
                     if not self.doc.EmbeddedFiles.Add(filename):
                         raise ValueError('지형 이미지 저장 실패')
                     self.textures[filename] = digest
-                if not mat.SetBitmapTexture(filename):
+                bitmap = filename
+                if self.scene_mode == 'projection':
+                    bitmap = rh.Texture()
+                    bitmap.FileName = filename
+                    bitmap.WrapU = bitmap.WrapV = rh.TextureUvwWrapping.Clamp
+                if not mat.SetBitmapTexture(bitmap):
                     raise ValueError('지형 이미지 재질 실패')
                 color = (255,255,255,255)
                 mat.Name = '대지 지도 ' + digest[:8]
@@ -43,11 +51,11 @@ class Site(Document):
 
     def add(self, layer, geo, color, name='', visible=True, fid=None, metadata=None):
         attr = self.attributes(self.layer(layer,visible),str(name or layer),color)
-        # Retain the cadastral texture in Rendered mode and make all three
-        # ground types distinct in Shaded mode without a bitmap.
-        if layer in bodies.GROUND:
+        # Shaded mode needs a flat fallback when the ground uses a bitmap.
+        # Geometry mode uses the same solid palette in both display modes.
+        if layer in bodies.GROUND and self.scene_mode != 'geometry':
             attr.ObjectColor = {bodies.ROAD:(135,144,154,255),bodies.BLOCK:(230,229,225,255),
-                                bodies.SITE:(225,177,123,255)}[layer]
+                                bodies.SITE:(225,177,123,255)}.get(layer,(144,175,132,255))
         if layer.startswith(('12_계획용','31_계획','32_계획','33_계획','34_계획')):
             attr.SetUserString('siteplan.plan','outer' if layer.startswith('12_') else 'surface')
         if fid is not None:
@@ -82,7 +90,7 @@ class Site(Document):
             self.add(layer,geo,color,name,visible)
 
     def closed(self, body, material=None, uv=None, label=None):
-        geo = mesh(body['p'], body['f'], uv=uv)
+        geo = slab_mesh(body, uv, sharp=self.scene_mode == 'geometry')
         layer = body['layer']
         if not geo.IsSolid:
             raise ValueError('닫힌 입체 검사 실패 · '+layer+' · '+body['name'])
@@ -98,16 +106,25 @@ class Site(Document):
                  visible=layer!=bodies.EXTRACT,metadata=fields)
 
     def civil(self, d, ground, patches):
+        if self.scene_mode != 'legacy' and patches.exists():
+            raise ValueError('새 대지 표현에는 기존 항공사진 타일을 덧씌울 수 없습니다. 영상 투영으로 다시 생성하세요.')
         tiles = json.loads(patches.read_bytes()) if patches.exists() else None
         self.doc.Strings.SetString('siteplan','splitGround','1')
+        mapped = hashlib.sha256()
         for row in bodies.generate(d,tiles):
             row['confidence']=confidence.civil(row,d)
             if 'ids' not in row:
                 self.closed(row)
                 continue
+            if self.scene_mode == 'geometry':
+                self.closed(row)
+                self.stats['terrain'] += row['n']
+                continue
             if row['tile'] is None:
                 image = ground
                 uv = [(p[3],1-p[4]) for p in row['p']]
+                if self.scene_mode == 'projection':
+                    mapped.update(np.asarray(uv,dtype='<f4').tobytes())
             else:
                 i = row['tile']
                 tile = tiles[i]
@@ -116,8 +133,12 @@ class Site(Document):
                       for p in row['p']]
             self.closed(row,image,uv)
             self.stats['terrain'] += row['n']
+        if self.scene_mode == 'projection':
+            self.stats['terrainUV'] = mapped.hexdigest()
 
     def buildings(self,d,want):
+        from . import landmarks
+        special = landmarks.hidden_ids(d)
         glb = d.get('glbBuildings') or {}
         items = glb.get('items',[]) if glb.get('status')=='applied' else []
         details = {item['index']:item for item in items}
@@ -140,6 +161,9 @@ class Site(Document):
                 self.add('29_건물상세_GLB',detail,color,name,True,fid,confidence.metadata('derived'))
                 self.stats['detailObjects'] += 1
             layer = '05_주변건물' if detail is None else '30_건물원본_솔리드'
+            linked = fid in special
+            if linked:
+                layer = landmarks.ORIGINAL
             if row['target']:
                 layer = '05_대지내 기존건물'
             meta = {k:row[k] for k in ('heightSource','baseSource') if k in row}
@@ -148,7 +172,17 @@ class Site(Document):
                 meta['heightSurvey'] = json.dumps(row['heightSurvey'],ensure_ascii=False)
             if row.get('heightEvidence'):
                 meta['ledgerId'] = row['heightEvidence']['ledgerId']
-            self.add(layer,solid,'C3A078' if row['target'] else 'F4F3F1',name,detail is None,fid,meta)
+            band = self.forest_plan['buildings'][i] if self.forest_plan else None
+            color = 'C3A078' if row['target'] else 'F4F3F1'
+            if band:
+                color = band['wall']
+                meta.update(lod=band['tier'],distanceM=band['distanceM'])
+            self.add(layer,solid,color,name,detail is None and not linked,fid,meta)
+            if self.forest_plan:
+                if band:
+                    from .forest_rhino import outlines
+                    outlines(self,row,band,i)
+                continue
             if row['target']:
                 continue
             if want('review') and row.get('floors',0)>=4 and math.hypot(*loops[0][0])<350:
@@ -156,13 +190,22 @@ class Site(Document):
                 self.line('18_저층부 구분선 추정',[(x,y,h) for x,y in loops[0]+loops[0][:1]],name=name)
         self.stats['heldDetails'] = len(items)-self.stats['detailObjects']
 
-    def place(self, layer, kind, p, color, angle=0, scale=1, height=0, metadata=None, light=False):
+    def place(self, layer, kind, p, color, angle=0, scale=1, height=0, metadata=None, light=False, *, tree=None, slot=None):
         diameter = (metadata or {}).get('crownM')
-        key = kind,color,height,diameter,light
+        if tree:
+            color = tree['color']
+            # Keep a protected or mid-range tree even in a saved light work set.
+            light = light and tree['tier']=='far'
+        shared = tree['key'] if tree and not light else diameter
+        key = kind,color,height,shared,light
         if key not in self.blocks:
-            parts = fixture(kind,color,height,diameter,light=light)
+            if tree and not light:
+                from .rhino_geometry import forest_fixture
+                parts = forest_fixture(self.forest_plan['definitions'][shared],color)
+            else:
+                parts = fixture(kind,color,height,diameter,light=light)
             attrs = [self.attributes(0,kind,c) for _,c in parts]
-            index = self.doc.InstanceDefinitions.Add(f'siteplan_{kind}_{height:g}_{color}'+('_LOD' if light else '')+(f'_{diameter}' if diameter else ''),kind,ZERO,
+            index = self.doc.InstanceDefinitions.Add(f'siteplan_{kind}_{height:g}_{color}'+('_LOD' if light else '')+(f'_{shared}' if shared else ''),kind,ZERO,
                                                      [g for g,_ in parts],attrs)
             if index<0:
                 raise ValueError('Rhino 블록 작성 오류 · '+kind)
@@ -185,6 +228,13 @@ class Site(Document):
             for k,v in metadata.items():
                 attr.SetUserString('siteplan.'+k,str(v))
             attr.Name = kind+' · '+str(metadata.get('species') or metadata.get('id') or '등록')
+        if tree:
+            attr.SetUserString('siteplan.lod',tree['tier'])
+            attr.SetUserString('siteplan.forest.slot',slot)
+            attr.SetUserString('siteplan.forest.shape','illustrative')
+            attr.SetUserString('siteplan.forest.reduced',str(bool(light)))
+            for k in ('key','form','distanceM','provenance'):
+                attr.SetUserString('siteplan.forest.'+k,str(tree[k]))
         if not self.doc.Objects.AddInstanceObject(self.blocks[key],xf,attr).int:
             raise ValueError('Rhino 블록 배치 오류 · '+kind)
         self.stats['instances'] += 1
@@ -192,9 +242,12 @@ class Site(Document):
     def roads(self,d,want):
         lod={k:set(v) for k,v in d.get('viewPlan',{}).get('repetitions',{}).items()}
         info = d.get('detail',{})
+        def tree(family,i):
+            return self.forest_plan['trees'][family][i] if self.forest_plan else None
         if want('park_trees'):
             for i,p in enumerate(info.get('trees',[])):
-                self.place('16_공원 수목 배치안','공원 수목',p,('62835D','74966A','53775D')[i%3],scale=.8+.06*(i%6),light=i in lod.get('park_trees',()))
+                self.place('16_공원 수목 배치안','공원 수목',p,('62835D','74966A','53775D')[i%3],scale=.8+.06*(i%6),light=i in lod.get('park_trees',()),
+                           tree=tree('park_trees',i),slot=f'park_trees:{i}')
         street = d.get('streets',{})
         furniture = street.get('furniture',{})
         if want('lights'):
@@ -208,7 +261,8 @@ class Site(Document):
             for i,p in enumerate(furniture.get('trees',[])):
                 meta = {k:v for k,v in sources[i].items() if k!='xyz'} if i<len(sources) else None
                 layer = '26_가로수 (등록 위치·수종)' if meta else '26_가로수 (규칙 배치)'
-                self.place(layer,'가로수',p,('5F8A5A','6E9663','557E57')[i%3],i*47,.85+.05*(i%5),metadata=meta,light=i in lod.get('street_trees',()))
+                self.place(layer,'가로수',p,('5F8A5A','6E9663','557E57')[i%3],i*47,.85+.05*(i%5),metadata=meta,light=i in lod.get('street_trees',()),
+                           tree=tree('street_trees',i),slot=f'street_trees:{i}')
 
     def write(self,source,output,*,level=None,mode='wall'):
         raw = source.read_bytes()
@@ -216,9 +270,27 @@ class Site(Document):
         self.doc.Strings.SetString('siteplan','modelSHA256',hashlib.sha256(raw).hexdigest())
         del raw
         ground = source.with_name('ground.png')
-        self.doc.Strings.SetString('siteplan','groundSHA256',hashlib.sha256(ground.read_bytes()).hexdigest())
+        digest = hashlib.sha256(ground.read_bytes()).hexdigest()
+        self.doc.Strings.SetString('siteplan','groundSHA256',digest)
         if not isinstance(d,dict) or not all(k in d for k in ('origin','nodes','triangles','site','buildings')):
             raise ValueError('지적도 및 대지 생성의 model.json을 선택하세요.')
+        self.scene_mode = d.get('scene_mode','legacy')
+        if self.scene_mode not in ('legacy','geometry','projection'):
+            raise ValueError('저장된 대지 표현 방식을 확인하세요.')
+        if self.scene_mode != 'legacy':
+            self.doc.Strings.SetString('siteplan','sceneMode',self.scene_mode)
+            self.stats['sceneMode'] = self.scene_mode
+        if self.scene_mode == 'projection':
+            from PIL import Image
+            expected = d.get('scene',{}).get('groundSHA256')
+            if expected is not None and digest != expected:
+                raise ValueError('투영 이미지가 생성 당시 파일과 다릅니다. 원래 ground.png를 복원하세요.')
+            with Image.open(ground, formats=['PNG']) as raster:
+                raster.verify()
+            uv = np.asarray(d['nodes'],dtype=float)[:,3:5]
+            if (uv.shape[1] != 2 or not np.isfinite(uv).all() or
+                    uv.min() < -1e-5 or uv.max() > 1.00001 or np.ptp(uv,axis=0).min() <= 0):
+                raise ValueError('투영 이미지의 지형 좌표 범위를 확인하세요.')
         def want(key):
             return d.get('elements') is None or key in d['elements']
         patches = output.with_name('patches.json')
@@ -230,7 +302,12 @@ class Site(Document):
         for i,ring in enumerate(d['site']):
             name = f'대지경계 {i+1:02d}'
             self.line('04_사업대지',ring,name=name,visible=True)
+        from . import forest
+        self.forest_plan = forest.plan(d)
         self.buildings(d,want)
+        from . import facade, landmarks
+        landmarks.draw(self,d)
+        facade.draw(self,d,output)
         if want('review'):
             if not d.get('flat'):
                 for line in d.get('contours',[]):
@@ -275,8 +352,16 @@ class Site(Document):
             self.stats['grade'] = {k:v for k,v in result.items() if k!='geometry'}
             self.doc.Strings.SetString('siteplan','grade',json.dumps(self.stats['grade'],allow_nan=False))
         stats = self.finish(output,'mm | EPSG:5186 local axes')
-        if d.get('realSources'):
-            verify_actual(rh.File3dm.Read(str(output)), d)
+        facade.verify(output,d)
+        landmarks.verify(output,d)
+        if self.forest_plan or d.get('realSources'):
+            saved = rh.File3dm.Read(str(output))
+            if self.forest_plan:
+                from .forest_rhino import verify
+                verify(saved,d,self.forest_plan)
+                stats['cityLod'] = self.forest_plan['counts']
+            if d.get('realSources'):
+                verify_actual(saved,d)
         return stats
 
 

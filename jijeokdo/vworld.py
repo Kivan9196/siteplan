@@ -5,6 +5,7 @@
 """
 import os, re, json, time, urllib.request, urllib.parse
 from shapely.geometry import shape
+from .ordinance import setback_lines
 
 API = 'https://api.vworld.kr/req/data'
 LAYER = {
@@ -246,7 +247,7 @@ def rate_lines(zones, records):
     return lines
 
 
-def regulation_lines(reg, site_area_m2, facil_hit=None, addr=None, setback=(6, 3), today=None,
+def regulation_lines(reg, site_area_m2, facil_hit=None, addr=None, setback=None, today=None,
                      land_use=None, land_char=None, ordn=None, zone_rates=None):
     """토지이음 항목을 도곽 우측 문구로. 자동으로 못 얻는 값은 '확인 필요'로 남긴다."""
     import datetime
@@ -272,8 +273,7 @@ def regulation_lines(reg, site_area_m2, facil_hit=None, addr=None, setback=(6, 3
         if zone_rates is None and ordn and len(zones) == 1:
             zone_rates = {zones[0]: ordn}
         L += rate_lines(list(zone_rates or {}) or zones, zone_rates)
-        L.append(f'건축선으로부터 대지안의 공지 {setback[0]}m')
-        L.append(f'인접대지경계선으로부터 대지안의 공지 {setback[1]}m')
+        L.extend(setback_lines(setback))
         L.append(f'※ 출처 : 국토교통부 토지이용계획 API, 조회 {d}. 법적 확정값 아님')
         return L
     z = reg.get('용도지역', {})
@@ -295,8 +295,7 @@ def regulation_lines(reg, site_area_m2, facil_hit=None, addr=None, setback=(6, 3
         L.append('교육환경 등 : ' + ' / '.join(sorted(reg['교육환경 등'])[:2]))
     L.append('지구단위계획 : 확인 필요 (토지이음)')
     L += rate_lines(list(zone_rates or {}) or list(z), zone_rates)
-    L.append(f'건축선으로부터 대지안의 공지 {setback[0]}m')
-    L.append(f'인접대지경계선으로부터 대지안의 공지 {setback[1]}m')
+    L.extend(setback_lines(setback))
     L.append(f'※ 출처 : 브이월드 공간정보, 조회 {d}. 법적 확정값 아님')
     return L
 
@@ -386,7 +385,7 @@ def _wrap(label, items, width=46):
 
 
 def site_lines(lus, n_ok, n_fail, site_area_m2, addr, zone_area=None, jimok=None, ordn=None,
-               setback=(6, 3), today=None, zone_names=()):
+               setback=None, today=None, zone_names=()):
     """대지 안 모든 필지의 토지이용계획(land_use_many)으로 토지이음 양식 개요를 만든다.
 
     - 용도지역: 공간정보 면적 비율이 있으면 그것(대지와 겹친 면적), 없으면 API 이름.
@@ -445,8 +444,7 @@ def site_lines(lus, n_ok, n_fail, site_area_m2, addr, zone_area=None, jimok=None
         L += _wrap('지목', [f'{JIMOK_FULL.get(k, k)} {c}필지' for k, c in jimok.most_common()])
     zs = [z for z, _ in sorted(za.items(), key=lambda kv: -kv[1])] if za else zones
     L += rate_lines(zs, ordn)
-    L.append(f'건축선으로부터 대지안의 공지 {setback[0]}m')
-    L.append(f'인접대지경계선으로부터 대지안의 공지 {setback[1]}m')
+    L.extend(setback_lines(setback))
     miss = f', {n_fail}필지 조회 실패' if n_fail else ''
     L.append(f'※ 출처 : 국토교통부 토지이용계획 API(조회 성공 {n_ok}필지{miss}), 조회 {d}. 법적 확정값 아님')
     return L

@@ -15,7 +15,7 @@ module SitePlanLiveMap
       @batches = []
       split = model.get_attribute('siteplan','splitGround')
       model.entities.grep(Sketchup::Group).each do |root|
-        next unless %w[01_현황지형 01_도로 01_블록].include?(root.name)
+        next unless %w[01_현황지형 01_도로 01_블록 01_녹지].include?(root.name)
         parts = split ? root.entities.grep(Sketchup::Group) : [root]
         parts.each do |part|
           points,uvs = [],[]
@@ -107,6 +107,8 @@ module SitePlanLiveMap
       end
       model.active_view.invalidate
     end
+    # Only the legacy ground map can be replaced by a live satellite overlay.
+    return if %w[geometry projection].include?(model.get_attribute('siteplan','sceneMode'))
     return unless ENV['SITEPLAN_PLAIN'] == '0'
     unless defined?(Sketchup::Overlay) && model.respond_to?(:overlays)
       UI.messagebox('실시간 항공영상은 SketchUp 2023 이상에서 지원합니다. 기본 지도를 표시합니다.')

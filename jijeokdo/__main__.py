@@ -5,7 +5,7 @@
   build   : 경계가 그려진 작업본으로 최종 DWG와 리포트를 만든다
   doctor  : 실행 환경을 점검한다
 """
-import os, sys, collections, io, json, glob, argparse, datetime, math, time
+import os, sys, collections, io, json, glob, argparse, datetime, math
 import subprocess, webbrowser, shutil
 
 if hasattr(sys.stdout, 'buffer'):
@@ -15,7 +15,7 @@ import yaml
 from shapely.geometry import Point, Polygon, box
 from shapely.ops import unary_union
 
-from . import core, draw, vworld, ordinance, preferences, templates
+from . import core, draw, vworld, ordinance, preferences, templates, auto_topo
 from .core import S
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -366,6 +366,8 @@ def cmd_prepare(a):
             cad_versions.open_file(out)
         except Exception as e:
             print(f"CAD로 열지 못했습니다({e}). 직접 여십시오.")
+    if getattr(a, 'auto_topo', False):
+        auto_topo.after_save(a,site_folder(out),draw.get_meta(doc))
 
 
 def _draw_workbook(cfg, data_dir, source, cx, cy, radius, org=None):
@@ -465,6 +467,8 @@ def cmd_extend(a):
             cad_versions.open_file(out)
         except Exception as e:
             print(f"CAD로 열지 못했습니다({e}). 직접 여십시오.")
+    if getattr(a, 'auto_topo', False):
+        auto_topo.after_save(a,site_folder(out),draw.get_meta(doc))
 
 
 def _parcel_at(parcels, x, y, near_m=20):
@@ -480,35 +484,7 @@ def _parcel_at(parcels, x, y, near_m=20):
     return best[1] if best else {}
 
 
-NOT_LOGGED_IN = 4
-
-
-def _unzip_topo(tdir):
-    """받은 zip 을 풀어 DXF 만 수치지형도 폴더에 둔다. 푼 zip 은 '_받은파일' 로 옮긴다."""
-    import zipfile
-    n = 0
-    keep = os.path.join(tdir, '_받은파일')
-    for z in glob.glob(os.path.join(tdir, '*.zip')):
-        try:
-            with zipfile.ZipFile(z) as zf:
-                for m in zf.namelist():
-                    if m.lower().endswith(('.dxf', '.xml')) or zipfile.is_zipfile(z):
-                        if m.lower().endswith('.dxf'):
-                            out = os.path.join(tdir, os.path.basename(m))
-                            with zf.open(m) as src, open(out, 'wb') as dst:
-                                dst.write(src.read())
-                            n += 1
-                        elif m.lower().endswith('.zip'):          # zip 안의 zip
-                            inner = os.path.join(tdir, os.path.basename(m))
-                            with zf.open(m) as src, open(inner, 'wb') as dst:
-                                dst.write(src.read())
-            os.makedirs(keep, exist_ok=True)
-            shutil.move(z, os.path.join(keep, os.path.basename(z)))
-        except Exception as e:
-            print(f"  ! {os.path.basename(z)} 를 풀지 못했습니다: {e}")
-    if glob.glob(os.path.join(tdir, '*.zip')):
-        n += _unzip_topo(tdir)
-    return n
+TOPO_INCOMPLETE = 4
 
 
 def cmd_embed(a):
@@ -551,57 +527,18 @@ def cmd_embed(a):
 
 
 def cmd_topo(a):
-    """작업본 범위의 수치지형도 도엽을 국토정보플랫폼에 신청하고 받는다.
-
-    국토정보플랫폼은 신청 → 준비 → 신청내역에서 받기 순이다(바로 내려올 때도 있다).
-    로그인은 도구 전용 크롬 창에서 사용자가 한 번 한다(창을 닫아도 로그인은 남는다).
-    """
+    """기존 작업본도 새 작업과 같은 도엽 확인·로그인 대기·수신 절차를 따른다."""
     import ezdxf
-    from . import ngii
     path = a.work or _work_file(a.worksdir, a.pick)
-    work = ezdxf.readfile(path)
-    meta = draw.get_meta(work)
+    meta = draw.get_meta(ezdxf.readfile(path))
     if not meta:
         raise SystemExit("작업본에 메타 정보가 없습니다. prepare 로 만든 파일이어야 합니다.")
-    tdir = os.path.join(site_folder(path), '수치지형도')
-    os.makedirs(tdir, exist_ok=True)
-    b = meta['bbox']
-    lo0, la0 = _to4326(b[0], b[1])
-    lo1, la1 = _to4326(b[2], b[3])
-    sheets = ngii.sheets_for((lo0, la0, lo1, la1))
-    have = {os.path.splitext(f)[0] for f in os.listdir(tdir) if f.lower().endswith('.dxf')}
-    need = [s for s in sheets if not any(s['code'] in h for h in have)]
-    print(f"수치지형도 도엽 {len(sheets)}장 (작업본 범위) · 이미 받음 {len(sheets) - len(need)} · 받을 것 {len(need)}")
-    if not need:
-        print("모두 받아 두었습니다.")
-        return 0
-    if not ngii.open_browser():
-        raise SystemExit("크롬이나 엣지를 찾지 못했습니다.")
-    if not ngii.logged_in():
-        ngii._tab().call('Page.navigate', url=ngii.BASE + '/mn/mainPage.do')
-        print("국토정보플랫폼 창이 열렸습니다. 그 창에서 로그인한 뒤 다시 [수치지형도 받기]를 누르십시오.")
-        return NOT_LOGGED_IN
-    saved=preferences.current()
-    form=dict(brthdy=saved['birth'],purpose=saved['purpose']) if saved['auto'] else None
-    r = ngii.request(need, tdir, form=form)
-    print({'downloaded': '바로 내려받았습니다.',
-           'requested': '신청했습니다. 준비되면(문자·메일) 다시 [수치지형도 받기]를 누르면 받습니다.',
-           'cancelled': '신청하지 않았습니다(취소).',
-           'timeout': '신청서 입력을 기다리다 멈췄습니다.'}.get(r, r))
-    rec = os.path.join(tdir, '_신청.json')
-    log = json.load(open(rec, encoding='utf-8')) if os.path.exists(rec) else []
-    log.append({'when': datetime.datetime.now().isoformat(timespec='seconds'), 'result': r,
-                'sheets': [s['code'] for s in need]})
-    json.dump(log, open(rec, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
-    if r == 'downloaded':
-        for _ in range(60):                    # 내려받기가 끝날 때까지
-            if glob.glob(os.path.join(tdir, '*.zip')) and not glob.glob(os.path.join(tdir, '*.crdownload')):
-                break
-            time.sleep(1)
-    n = _unzip_topo(tdir)
-    if n:
-        print(f"DXF {n}개를 {tdir} 에 두었습니다. 3단계 도면 만들기에 들어갑니다.")
-    return 0
+    folder = site_folder(path)
+    try:
+        return 0 if auto_topo.receive(folder,meta,automatic=False) else TOPO_INCOMPLETE
+    except Exception as exc:
+        print(f'수치지형도 · 미완료 — 조회 또는 수신 오류 ({type(exc).__name__})')
+        return TOPO_INCOMPLETE
 
 
 def cmd_sites(a):
@@ -683,7 +620,58 @@ def _new_output_dir(path):
             n += 1
 
 
+def _scene_options(parser, *, replay=False):
+    parser.add_argument('--city-detail',action=argparse.BooleanOptionalAction,default=None,help='수목 및 거리별 상세, 랜드마크·교량 확인')
+    parser.add_argument('--city-assets',help='선택 사항 · 사용 권한이 있는 사진과 특수 형상 설정 JSON')
+    parser.add_argument('--scene-mode', choices=('geometry','projection'), required=replay,
+                        default='legacy', help='geometry 영상 없는 입체 모델링, projection 지면을 영상으로 표현')
+    parser.add_argument('--ortho', nargs='+', help='영상 투영에 사용할 정사영상 GeoTIFF. 생략 시 자체 지도')
+    parser.add_argument('--plain',action='store_true',help='항공사진을 열지 않음')
+    parser.add_argument('--detail-mode', choices=('balanced','full'), default='balanced',
+                        help='SketchUp 표현 수준 · balanced 균형, full 전체 상세')
+
+
+def _check_scene(a):
+    mode = getattr(a, 'scene_mode', 'legacy')
+    if mode=='legacy' and (getattr(a,'city_detail',False) or getattr(a,'city_assets',None)):
+        raise ValueError('도시 상세와 함께 --scene-mode geometry 또는 projection을 선택하세요.')
+    if mode == 'legacy':
+        return
+    if getattr(a,'reopen',False):
+        raise ValueError('최근 모델은 저장 상태로 엽니다. 대지 표현을 변경하려면 replay-scene을 사용하세요.')
+    if any(getattr(a,key,False) for key in ('photo','ngii_ortho','live_photo')):
+        raise ValueError('대지 표현과 기존 항공사진 옵션을 함께 사용할 수 없습니다. 영상 투영에는 --ortho를 사용하세요.')
+    if mode == 'geometry':
+        if a.ortho:
+            raise ValueError('입체 모델링에는 정사영상을 넣지 않습니다. --scene-mode projection을 선택하세요.')
+        a.plain = True
+    elif a.plain and a.ortho:
+        raise ValueError('--plain과 --ortho 중 하나만 선택하세요.')
+
+
+def _scene_error(a, exc):
+    message = str(exc)
+    for source in getattr(a, 'ortho', None) or ():
+        if source:
+            for path in [os.path.abspath(source), source]:
+                message = preferences._hide_path(message, path, '[선택 정사영상]')
+    return preferences.safe_message(message)
+
+
+def cmd_replay_scene(a):
+    _check_scene(a)
+    try:
+        from .site3d.scene_replay import replay
+        result = replay(a)
+    except ImportError as exc:
+        raise SystemExit(f'모델링 패키지 확인 필요 {exc.name} · README.md 설치 항목 참고') from None
+    except (OSError,RuntimeError,ValueError) as exc:
+        raise SystemExit('대지 표현 사본 생성 오류 · '+_scene_error(a,exc)) from None
+    print('대지 표현 사본 저장 위치',result,flush=True)
+
+
 def cmd_model(a):
+    _check_scene(a)
     try:
         from .site3d.run import execute
         from .site3d.cost_display import preview, settings_fingerprint
@@ -714,7 +702,9 @@ def cmd_model(a):
                 raise ValueError('선택 필지의 직접 생성은 저장 작업본으로 만든 뒤 같은 설정의 직전 실측을 확인할 수 있습니다.')
             from .parcel_run import prepare_run
             boundaries,meta,parcels = prepare_run(a,load_cfg())
-            return execute(a,site_dir(a.worksdir,a.pick),boundaries,meta,parcels)
+            folder = site_dir(a.worksdir,a.pick)
+            auto_topo.after_save(a,folder,meta)
+            return execute(a,folder,boundaries,meta,parcels)
         if a.pick not in _works(a.worksdir):
             raise ValueError('작업본을 다시 선택하세요.')
         folder = site_dir(a.worksdir,a.pick)
@@ -745,7 +735,7 @@ def cmd_model(a):
         raise SystemExit(f'모델링 패키지 확인 필요 {exc.name} · README.md 설치 항목 참고')
     except Exception as exc:
         import re
-        message = re.sub(r'https?://\S+', '[서비스 주소]',str(exc))
+        message = re.sub(r'https?://\S+', '[서비스 주소]',_scene_error(a,exc))
         key = preferences.current()['key']
         raise SystemExit('대지 모델링 오류 · '+(message.replace(key,'***') if key else message))
 
@@ -969,6 +959,7 @@ def cmd_build(a):
     a.template = a.template or preferences.current()['template']
     if a.template and not os.path.isfile(a.template):
         raise SystemExit('도곽 DXF 파일이 없습니다. 데이터 설정에서 다시 선택하세요.')
+    auto_topo.before_comparison(a, site_folder(a.work), meta)
     # 우선 작업본을 만들 때의 범위로 받는다. 대지·접도 도로만 보면 되는 단계라 충분하다.
     # 축척이 정해진 뒤 도곽이 실제로 덮는 범위로 다시 맞춘다(아래 need_radius).
     meta = _site_meta(meta, site)
@@ -988,36 +979,24 @@ def cmd_build(a):
     rep = _rep_parcel(site, data['parcels'])
     addr, pnu = rep.get('addr'), rep.get('PNU')
 
-    # 대지안의 공지는 건축조례이고 건축물 용도별로 다르다. 어느 API에도 값이 없다.
-    # 이 프로젝트는 용도가 공동주택으로 고정이므로 지자체별로 한 번 등록해 두면 재사용된다.
-    SB = (cfg['setback']['road_m'], cfg['setback']['other_m'])
-    src = '설정 기본값 (조례 미등록 — 확인 필요)'
-    # --ordinance 로 지자체를 고르면 주소와 상관없이 그 조례를 쓴다(앱의 조례 목록에서 고른 것)
     force = getattr(a, 'ordinance', None)
-    if force and ordinance._pick(ordinance.load(), '', force) is None:
-        print(f"  ! 조례 표에 '{force}' 가 없습니다. 주소로 찾습니다.")
-        force = None
-    sb_ord = ordinance.lookup_setback(addr, cfg.get('setback_use', '공동주택'), force=force)
-    if sb_ord:
-        SB = (sb_ord['건축선'], sb_ord['인접대지경계선'])
-        src = (f"{sb_ord['지자체']} 조례 · {sb_ord['용도']} 기준"
-               + (' (목록에서 고름)' if force else ''))
-    elif force:
-        src = f"{force} 조례에 대지안의 공지 미등록 — 설정 기본값 (확인 필요)"
-    if getattr(a, 'setback', None):
-        try:
-            v = [float(x) for x in a.setback.replace(' ', '').split(',')]
-            SB = (v[0], v[1] if len(v) > 1 else v[0])
-            src = '--setback'
-        except Exception:
-            raise SystemExit("--setback 은 '도로변,인접대지' 형식입니다 (예: 3,3)")
-    SB = tuple(int(x) if float(x).is_integer() else x for x in SB)
-    # 공지선은 대지마다 따로 친다(대지 사이 경계는 인접대지경계선으로 본다)
-    road_out = data['paved_u'].difference(site)
-    xrs = [core.straight_inset(g, road_out, SB[0] * S, SB[1] * S) for _, g, _ in sites]
-    xr = xrs[0] if len(xrs) == 1 else unary_union(xrs)
-    print(f"대지안의 공지: {xr.area / 1e6:,.2f} m² "
-          f"(도로변 {SB[0]}m / 인접대지 {SB[1]}m · {src})")
+    use = getattr(a,'setback_use',None) or cfg.get('setback_use','아파트')
+    if use=='공동주택':
+        use='아파트'
+    try:
+        SB, src = ordinance.resolve_setback(addr,pnu,site,data,use=use,force=force,
+            manual=getattr(a,'setback',None),online=meta.get('source','vworld')=='vworld')
+    except (TypeError,ValueError) as exc:
+        raise SystemExit('공지 거리 입력 오류 · 건축선과 인접대지 거리를 확인하세요.') from exc
+    xr = None
+    if SB is None:
+        print(f'공지 확인 필요 · {src} · 공지선 생략')
+    else:
+        road_out = data['paved_u'].difference(site)
+        xrs = [core.straight_inset(g, road_out, SB[0] * S, SB[1] * S) for _, g, _ in sites]
+        xr = xrs[0] if len(xrs) == 1 else unary_union(xrs)
+        print(f'공지 적용 · {SB[0]}/{SB[1]} m · {src}')
+        print(f'공지선 안쪽 면적 {xr.area / 1e6:,.2f} m²')
 
     frames, r_rec = _plan_frames(sites, site, org, meta, cfg, data,
                                  getattr(a, 'sheets', None) or 'all', getattr(a, 'scale', None), getattr(a, 'scale_each', None))
@@ -1109,11 +1088,14 @@ def cmd_build(a):
                  if d_ and os.path.isdir(d_) and any(Path(d_).rglob('*.dxf'))]
     if not topo_dirs and find_asset('수치지형도'):
         topo_dirs = [find_asset('수치지형도')]
-    T = None
+    T = comparison = None
+    if getattr(a,'compare_topo',False):
+        from .topo_compare import Comparison
+        comparison = Comparison(org, meta['center'], lb)
     if topo_dirs:
         from . import topo as topo_mod
         clip = box(*lb).buffer(50 * S)                 # 원본(왼쪽) 범위 + 여유
-        T = topo_mod.load(topo_dirs[0], org, meta['center'], clip_cad=clip)
+        T = topo_mod.load(topo_dirs[0], org, meta['center'], clip_cad=clip, comparison=comparison)
     else:
         print("수치지형도: 없음 — 표고·등고선 없이 만듭니다 (1단계에서 받아 두면 들어갑니다)")
 
@@ -1151,7 +1133,7 @@ def cmd_build(a):
                     print("지적 맞춤: 어긋남을 뚜렷하게 재지 못해 좌표 그대로 둠" + (f" ({m_})" if m_ else ''))
         except Exception as e:
             aerial_img = None
-            print(f"  ! 항공사진을 받지 못했습니다: {e}")
+            print(f"  ! 항공사진을 받지 못했습니다 · {type(e).__name__}")
     if T and shift != (0.0, 0.0):
         from shapely.affinity import translate
         sx_, sy_ = shift[0] * S, shift[1] * S
@@ -1169,7 +1151,7 @@ def cmd_build(a):
     #    대지 안도 지우지 않고(땅의 높이를 봐야 한다), 해치 없이(항공사진이 가려진다), 지역지구 없이.
     #    그 위에 등고선·표고값. 도곽에는 넣지 않는다(사용자 2026-10-29).
     topo_block = None
-    if T or want_aerial:
+    if T or aerial_img:
         topo_block = 'JIJEOK_MAP_TOPO'
         tb = doc.blocks.new(topo_block)
         draw.draw_map(tb, data, site, xr, cfg, cut=False, hatches=False, zones=False)
@@ -1250,34 +1232,54 @@ def cmd_build(a):
     gap_y = 0.08 * H_
     title_h = 0.012 * W_                       # 묶음 제목 글자(원본 폭 1.8 km 면 약 22 m)
     y_cur = lb[1] - gap_y
-    embeds = []                                # DWG 안에 넣을 그림(저장 뒤 GstarCAD 로 OLE)
-
+    embeds = []
+    link = getattr(a,'no_embed',False)
+    if want_aerial and not aerial_img:
+        print('사진 확인 필요 · 항공사진 수신 실패')
     def section_title(text, y_top):
         # 원본(=사진) 폭의 90 % 안에서 줄을 바꾼다 — 길어져도 사진 범위를 넘어 도곽을 침범하지 않게
         used = draw.add_title(doc.modelspace(), text, lb[0] + W_ / 2, y_top, title_h, W_ * 0.9,
                               cfg['layer_names']['sheet_aux'], cfg['text']['style'])
         return y_top - used - title_h * 0.8
 
+    if aerial_img and getattr(a,'aerial_sheet',False):
+        y_top = section_title('항공사진  |  북쪽 위 · 브이월드',y_cur)
+        rect = (lb[0],y_top-H_,lb[2],y_top)
+        layer = '항공사진_단독'
+        draw._ensure_layer(doc,layer,7)
+        if link:
+            aerial_mod.place_image(doc,aerial_img[0],rect,layer)
+        embeds.append(dict(path=aerial_img[0],box=rect,layer=layer,
+                           max_px=(cfg.get('embed') or {}).get('aerial_px',2400)))
+        y_cur = rect[1]-gap_y
+
     if topo_block:
         from . import aerial as aerial_mod
         note = ' + '.join(x_ for x_, ok in (('등고선·표고(국토지리정보원 수치지형도)', bool(T)),
-                                             ('항공사진(브이월드)', want_aerial)) if ok)
+                                             ('항공사진(브이월드)', bool(aerial_img))) if ok)
         y_top = section_title(f"지형·항공사진 — 지적도 + {note}" + (f"\\P{shift_note}" if shift_note else ''),
                               y_cur)
         fr = (lb[0], y_top - H_, lb[2], y_top)              # 원본을 그대로 아래로 옮긴 자리
         if aerial_img:
             path, nx, ny, nt, miss, step = aerial_img
-            aerial_mod.place_image(doc, path, fr, L.get('aerial', '항공사진'))   # 선보다 먼저 = 뒤에 깔린다
+            if link:
+                aerial_mod.place_image(doc, path, fr, L.get('aerial', '항공사진'))
             embeds.append({'path': path, 'box': fr, 'layer': L.get('aerial', '항공사진'),
                            'max_px': (cfg.get('embed') or {}).get('aerial_px', 2400)})
             print(f"항공사진: {nx}×{ny} 화소 · 화소당 {step / S:.2f} m · 타일 {nt}"
                   + (f" (빈 타일 {miss})" if miss else ''))
+        overlay = '항공_지적도중첩' if aerial_img else cfg['layer_names']['sheet_aux']
+        draw._ensure_layer(doc,overlay,7)
         doc.modelspace().add_blockref(topo_block, (base[0], base[1] + (fr[1] - lb[1])),
-                                      dxfattribs={'layer': cfg['layer_names']['sheet_aux']})
+                                      dxfattribs={'layer':overlay})
         print(f"원본 아래: 지형·항공 지도 ({W_ / S:,.0f} × {H_ / S:,.0f} m, 북쪽 위)")
         y_cur = fr[1] - gap_y
 
-    # 4) 브이월드 3D 조감 — 대지 긴 변에 45° 인 네 방향. 원본 폭에 2×2 로.
+    if comparison is not None:
+        # 원본 좌표로 비교한다. 항공사진 정합용 이동량은 사용하지 않는다.
+        y_cur = comparison.place(doc, data['parcels'], site, cfg, y_cur, gap_y)
+
+    # 4) 브이월드 3D 조감 — 기본 동서남북. 원본 폭에 2×2 로.
     if want_3d:
         from . import shot3d
         sc3 = cfg.get('shot3d') or {}
@@ -1285,8 +1287,9 @@ def cmd_build(a):
         rings = [[_to4326(*xy) for xy in core.from_cad(g_, org).exterior.coords] for _, g_, _ in sites]
         bb = core.from_cad(site, org).bounds
         cll = _to4326((bb[0] + bb[2]) / 2, (bb[1] + bb[3]) / 2)
-        heads = shot3d.headings(-f0['rot'], sc3.get('directions', 'diagonal'))
-        print(f"\n3D 조감: {sc3.get('directions', 'diagonal')} 4방향 · 기울기 {sc3.get('pitch', -45)}° "
+        mode = getattr(a,'view_direction',None) or sc3.get('directions','compass')
+        heads = shot3d.headings(-f0['rot'], mode)
+        print(f"\n3D 조감: {mode} 4방향 · 기울기 {sc3.get('pitch', -45)}° "
               "(한 장에 30초~1분)")
         try:
             # 화면 크기를 키우면 같은 구도(가로 시야 고정)에 화소만 늘고, 브이월드가 더 촘촘한 건물·영상 타일을 내린다
@@ -1296,7 +1299,9 @@ def cmd_build(a):
                                    line_w=max(5, int(5 * int(px[0]) / 1600)))
         except Exception as e:
             shots = []
-            print(f"  ! 3D 조감을 찍지 못했습니다: {e}")
+            print(f"  ! 3D 조감을 찍지 못했습니다 · {type(e).__name__}")
+        if len(shots)!=4:
+            print(f'사진 확인 필요 · 조감도 {len(shots)}/4장')
         if shots:
             y_top = section_title('브이월드 3D 조감 (출처: 브이월드·국토교통부)', y_cur)
             unit = W_ / 840.0                                  # image_grid 의 여백·글자 기준(도곽 840 폭과 같은 비율)
@@ -1304,7 +1309,7 @@ def cmd_build(a):
             fr3 = (lb[0], y_top - gh, lb[2], y_top)
             for p_, b_ in draw.image_grid(doc, fr3, [(p_, f"{d_}쪽에서") for p_, _, d_ in shots], unit,
                                           L.get('shot3d', '3D조감'), cfg['layer_names']['sheet_aux'],
-                                          cfg['text']['style']):
+                                          cfg['text']['style'],link=link):
                 embeds.append({'path': p_, 'box': b_, 'layer': L.get('shot3d', '3D조감'),
                                'max_px': (cfg.get('embed') or {}).get('shot3d_px', 1200)})
             print(f"원본 아래: 3D 조감 {len(shots)}장")
@@ -1330,6 +1335,17 @@ def cmd_build(a):
                 elev.append({'lat': round(lat, 7), 'lon': round(lon, 7), 'el': round(z, 1)})
         print(f"표고 표본 {len(pts)}개 → 꼭지점 {len(elev)}개 참고표고 (도면에는 넣지 않음)")
 
+    if embeds and not link:
+        from . import ole_picture
+        try:
+            frames_ole = ole_picture.insert(doc,embeds,(cfg.get('embed') or {}).get('tile_px',1200))
+        except Exception as exc:
+            from . import aerial as aerial_mod
+            for item in embeds:
+                aerial_mod.place_image(doc,item['path'],item['box'],item['layer'])
+            print(f'사진 확인 필요 · OLE 내장 실패({type(exc).__name__}) · 원본 사진을 도면과 함께 보관하세요.')
+        else:
+            print(f'사진 OLE 내장 · {len(embeds)}자리 · {len(frames_ole)}개 · 원본 사진 없이 열 수 있습니다.')
     draw.set_view(doc)
     dxf_path = os.path.join(out_dir, stem + '.dxf')
     doc.saveas(dxf_path)
@@ -1338,12 +1354,12 @@ def cmd_build(a):
     print(f"\nDXF 저장: {dxf_path}")
     dwg = draw.to_dwg(dxf_path, out_dir)
     print(f"DWG 저장 · {doc.dxfversion} · {dwg}" if dwg else "DWG 변환 생략 · ODA 설치와 변환 결과 확인 필요")
-    if dwg and embeds and not getattr(a,'no_embed',False):
-        print('그림은 외부 참조로 유지합니다. 별도 사본은 ③ DWG 그림 내장에서 만드세요.')
+    if embeds and link:
+        print('외부 참조 선택 · 원본 사진을 도면과 함께 보관하세요.')
 
     from . import report as rep_mod
     lon, lat = _to4326(site.centroid.x / S + org[0], site.centroid.y / S + org[1])
-    html = rep_mod.build(out_dir, meta, cfg, dict(site_area=site.area / 1e6, xr_area=xr.area / 1e6,
+    html = rep_mod.build(out_dir, meta, cfg, dict(site_area=site.area / 1e6, xr_area=xr.area / 1e6 if xr is not None else None,
                                                   setback=SB, scale=scale, rot=rot, rot_name=nm,
                                                   rows=rows, left=left, inside=inside, wl=wl_all,
                                                   center=(lat, lon), elev=elev, eum=p,
@@ -1465,8 +1481,7 @@ def _regulation(a, cfg, meta, org, site, data, addr, pnu, SB, force):
         def lines_for(area):
             return ['[토지이용계획]', f'사업대상지 면적 : {area:,.2f} ㎡ (CAD 실측)',
                     '용도지역 : 미입력', '건폐율 : 미입력', '용적률 : 미입력',
-                    f"건축선으로부터 대지안의 공지 {SB[0]}m",
-                    f"인접대지경계선으로부터 대지안의 공지 {SB[1]}m",
+                    *ordinance.setback_lines(SB),
                     '※ 토지이음 내용 미입력']
     return lines_for, p, lu, lc, reg, hit, ord_
 
@@ -1758,6 +1773,7 @@ def main(argv=None):
     sub = ap.add_subparsers(dest='cmd', required=True)
 
     p1 = sub.add_parser('prepare', help='지적도 작업본 DXF 만들기')
+    p1.add_argument('--auto-topo', action='store_true', help='새 작업본 범위의 국토정보플랫폼 수치지형도 조회·신청 안내 및 수신')
     p1.add_argument('--source', choices=['vworld', 'shp'], default='vworld',
                     help='자료 출처 (기본 vworld: 자동 수집)')
     p1.add_argument('--data', help='shapefile 폴더 (--source shp 일 때. 생략하면 assets/지적)')
@@ -1785,12 +1801,17 @@ def main(argv=None):
     p2.add_argument('--topo', help='수치지형도 DXF 폴더 (없으면 작업본 폴더의 수치지형도/)')
     p2.add_argument('--aerial', dest='aerial', action='store_true', default=None,
                     help='지형·항공 도곽에 항공사진을 넣는다(기본: 설정 extras.aerial)')
+    p2.add_argument('--aerial-sheet', action='store_true',help='항공사진 중첩도와 별도로 사진만 한 장 더 배치')
     p2.add_argument('--no-aerial', dest='aerial', action='store_false')
+    p2.add_argument('--compare-topo', action='store_true', help='원본 아래에 지적도와 수치지형도 선형 비교도 추가')
+    p2.add_argument('--auto-topo', action='store_true', help='비교도 생성 전 작업본에 빠진 수치지형도 받기')
     p2.add_argument('--shot3d', dest='shot3d', action='store_true', default=None,
                     help='브이월드 3D 조감 도곽을 만든다(기본: 설정 extras.shot3d)')
+    p2.add_argument('--view-direction',choices=['compass','diagonal','cardinal'],default=None,
+                    help='조감 방향 · 동서남북 / 대지 대각선 / 대지 정면')
     p2.add_argument('--no-shot3d', dest='shot3d', action='store_false')
     p2.add_argument('--no-embed', dest='no_embed', action='store_true',
-                    help='외부 참조 유지 안내 생략. 그림 내장은 별도 embed 명령으로만 실행')
+                    help='기본 OLE 내장을 끄고 사진 파일을 외부 참조로 연결')
     p2.add_argument('--eum', help='토지이음 붙여넣기 텍스트 파일')
     p2.add_argument('--name', help='산출물 파일명(확장자 제외)')
     p2.add_argument('--config')
@@ -1800,7 +1821,9 @@ def main(argv=None):
     p2.add_argument('--ordinance', help='조례 표의 지자체 이름. 주소와 상관없이 이 조례를 쓴다 '
                                         '(대지안의 공지·건폐율·용적률)')
     p2.add_argument('--setback', help="대지안의 공지 '도로변,인접대지' m (예: 3,3). "
-                                      "건축조례라 자동으로 알 수 없다. 기본값은 설정 파일")
+                                      "직접 입력한 값이 자동 조회보다 우선합니다.")
+    p2.add_argument('--setback-use',choices=('아파트','연립주택','다세대주택'),
+                    help='단일 주거지역 공지 조회용 주택 유형 (기본은 일반 아파트)')
     p2.add_argument('--worksdir', help='작업본 폴더 (--pick 과 함께)')
     p2.add_argument('--pick', help='작업본 번호 또는 이름. 한글 파일명이 cmd 를 거치지 않게 한다')
     p2.add_argument('--sheets', choices=SHEET_MODES, default='all',
@@ -1843,6 +1866,7 @@ def main(argv=None):
     p11.set_defaults(func=cmd_topo)
 
     p10 = sub.add_parser('extend', help='작업본 범위를 넓힌다. 그린 경계는 그대로 옮긴다')
+    p10.add_argument('--auto-topo', action='store_true', help='새 작업본 범위의 국토정보플랫폼 수치지형도 조회·신청 안내 및 수신')
     p10.add_argument('--worksdir', required=True)
     p10.add_argument('--pick', required=True, help='작업본 이름')
     p10.add_argument('--radius', type=float, required=True, help='새 반경 m')
@@ -1873,6 +1897,7 @@ def main(argv=None):
     p5.set_defaults(func=cmd_works)
 
     model = sub.add_parser('model', help='저장한 대지 경계로 SketchUp 또는 Rhino 모델 생성')
+    model.add_argument('--auto-topo', action='store_true', help='새 작업본 범위의 국토정보플랫폼 수치지형도 조회·신청 안내 및 수신')
     model.add_argument('--worksdir', required=True)
     model.add_argument('--pick', required=True)
     model.add_argument('--margin', type=int, choices=[30,50,80,120,150],default=80)
@@ -1886,9 +1911,8 @@ def main(argv=None):
     model.add_argument('--no-ramps', action='store_true',help='추정 턱낮춤 생략')
     model.add_argument('--photo',action='store_true')
     model.add_argument('--ngii-ortho',action='store_true')
-    model.add_argument('--plain',action='store_true')
     model.add_argument('--live-photo',action='store_true',help='SketchUp을 열 때만 항공영상 조회 (선택)')
-    model.add_argument('--ortho', nargs='+', help='이용 권한을 확보한 정사영상 GeoTIFF')
+    _scene_options(model)
     model.add_argument('--reopen', action='store_true')
     detail = model.add_mutually_exclusive_group()
     detail.add_argument('--building-glb', metavar='GLB', help='새 모델에 3dmap.kr 기본 파일명의 GLB 사용')
@@ -1899,8 +1923,6 @@ def main(argv=None):
                        help='넣지 않을 대지요소 키, 쉼표로 (site3d/elements.py). 예: lights,street_trees')
     model.add_argument('--auto-rules', default='',
                        help='이번 생성에 허용할 파생 형상 규칙 키, 쉼표로. 생략 시 관찰 모드')
-    model.add_argument('--detail-mode', choices=('balanced','full'), default='balanced',
-                       help='balanced 균형, full 전체 상세')
     model.add_argument('--estimate-cost', action='store_true',
                        help='같은 작업본과 설정의 직전 비용 실측만 읽기')
     rhino = sub.add_parser('rhino', help='기존 대지 데이터 또는 SKP에서 Rhino 파일 저장')
@@ -1918,6 +1940,13 @@ def main(argv=None):
     panel.set_defaults(func=cmd_rhino_panel)
     _fast_view_switch(model)
     model.set_defaults(func=cmd_model)
+
+    replay_scene = sub.add_parser('replay-scene', help='저장한 대지 모델로 표현을 바꾼 별도 사본 생성')
+    replay_scene.add_argument('--folder', required=True, help='model.json이 있는 완료 폴더')
+    replay_scene.add_argument('--no-view', action='store_true', help='저장 검증 뒤 자동 열기 생략')
+    _scene_options(replay_scene, replay=True)
+    _fast_view_switch(replay_scene)
+    replay_scene.set_defaults(func=cmd_replay_scene)
 
     building_glb = sub.add_parser('apply-building-glb',help='완료 모델의 model.json으로 GLB 시각 사본 생성')
     building_glb.add_argument('--folder',required=True,help='model.json을 포함한 완료 폴더')
@@ -1962,7 +1991,7 @@ def main(argv=None):
     actual.options(apply_actual)
     _fast_view_switch(apply_actual)
     apply_actual.set_defaults(func=cmd_apply_actual)
-    for command in (model, building_glb, direct, rollback, apply_actual):
+    for command in (model, building_glb, direct, rollback, apply_actual, replay_scene):
         outputs = command.add_mutually_exclusive_group()
         outputs.add_argument('--rhino', action='store_true', help='SKP 옆에 Rhino (.3dm) 파일도 저장')
         outputs.add_argument('--rhino-only', action='store_true', help='SketchUp 없이 Rhino (.3dm) 직접 생성')

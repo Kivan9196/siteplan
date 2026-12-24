@@ -14,7 +14,7 @@ module SitePlanPortable
       transforms = {}
       faces = []
       model.entities.grep(Sketchup::Group).each do |root|
-        next unless %w[01_현황지형 01_도로 01_블록].include?(root.name)
+        next unless %w[01_현황지형 01_도로 01_블록 01_녹지].include?(root.name)
         root.entities.grep(Sketchup::Group).each do |part|
           next unless part.get_attribute('siteplan','topFaces')
           tops = part.entities.grep(Sketchup::Face).select { |f| f.get_attribute('siteplan','tin') }

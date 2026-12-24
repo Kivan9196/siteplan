@@ -139,8 +139,12 @@ def banner(parent, version):
             c.create_polygon(24,36+dy,45,25+dy,66,36+dy,45,47+dy,fill=color,outline=DEEP,width=2)
         c.create_line(36,30,45,36,56,31,fill=DEEP,width=2)
         c.create_line(45,36,45,46,fill=DEEP,width=2)
-        c.create_text(82,41,anchor='w',text='지적도 및 대지 생성',font=(FONT,-25,'bold'),fill=PAPER)
+        wordmark = c.create_text(82,41,anchor='w',text='지적도 및 대지 생성',font=(FONT,-25,'bold'),
+                                 fill=PAPER,tags='wordmark')
+        c.create_text(c.bbox(wordmark)[2]+10,45,anchor='w',text=f'v{version}',
+                      font=(FONT,-14,'bold'),fill=MINT,tags='version')
     c.bind('<Configure>',paint)
+    return c
 
 
 def card(parent, row, title='', hint=''):
@@ -200,7 +204,7 @@ class Shell:
         root=app.winfo_toplevel()
         theme(root)
         app.configure(style='Base.TFrame')
-        banner(app,version)
+        self.banner = banner(app,version)
         nav=ttk.Frame(app)
         nav.grid(row=1,column=0,sticky='ew')
         self.tabs=[]

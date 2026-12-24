@@ -68,6 +68,9 @@ def replay(folder: Path, building_glb: Path | None, *, no_view=False, fast_view=
     glb = run._vworld_detail(data) if vworld_buildings else prepare(data,Path(building_glb))
     if glb.get('status') != 'applied' or not glb.get('items'):
         raise ValueError(glb.get('reason') or f'{label} 대조를 통과한 주변 건물이 없습니다.')
+    protected=set(data.get('cityDetail',{}).get('specialIds',[]))
+    if protected and protected.intersection(str(o['id']) for o in glb['items']):
+        raise ValueError('새 GLB가 기존 옥상·사진·랜드마크와 겹칩니다. 도시 상세를 끈 사본에 GLB를 먼저 적용하세요.')
     data['glbBuildings'] = glb
     spec.update(detailMode='full', buildingGlb=dict(sha256=glb['sha256']))
     if vworld_buildings:
@@ -90,6 +93,8 @@ def replay(folder: Path, building_glb: Path | None, *, no_view=False, fast_view=
         if 'ground.png' not in source_hashes:
             raise ValueError('재생성 중 기존 결과의 저장 이미지가 누락되었습니다.')
         _verify_source(old, source_hashes)
+        from . import city_detail
+        city_detail.write_inventory(stage,data)
         auto_history.store(stage, 'model.json', data)
         auto_history.store(stage, 'input.json', spec)
         if rhino_only:

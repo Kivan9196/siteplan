@@ -8,8 +8,7 @@
 규칙(설정 shot3d 절):
   - 대지 경계 전체의 가운데를 화면 정중앙에 둔다. 높이 기준은 그 자리의 지형 높이.
   - 대지 전체(외접원)가 화면 세로 시야에 여유를 두고 들어가는 거리.
-  - 방향은 대지 긴 변에 45° 인 네 대각선. 정방위(동서남북)는 길과 나란히 보게 돼
-    한쪽 면만 보이는 일이 많다. 대각선이면 어느 쪽에서든 건물 두 면과 접한 길이 같이 보인다.
+  - 동·서·남·북에서 대지 쪽을 보거나 대지 기준 대각선을 사용한다.
   - 대지 경계를 빨간 선으로 올린다(건물에 가려도 보이게).
 """
 import os, json, math, time, base64, socket, threading, subprocess, functools, http.server, urllib.request
@@ -39,6 +38,9 @@ def headings(axis_deg, mode='diagonal'):
 
     diagonal: 긴 변에 45° · cardinal: 긴 변과 나란히/수직(대지 기준 정면 4방향)
     """
+    if mode == 'compass':
+        # Camera position is opposite the viewing azimuth, in east/west/south/north order.
+        return [270, 90, 0, 180]
     off = 45 if mode == 'diagonal' else 0
     out = []
     for k in range(4):

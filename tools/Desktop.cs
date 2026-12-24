@@ -14,9 +14,9 @@ using System.Collections.Generic;
 [assembly: AssemblyTitle("지적도 및 대지 생성")]
 [assembly: AssemblyProduct("지적도 및 대지 생성")]
 [assembly: AssemblyDescription("지적도 및 대지 생성")]
-[assembly: AssemblyVersion("1.19.0.5")]
-[assembly: AssemblyFileVersion("1.19.0.5")]
-[assembly: AssemblyInformationalVersion("1.19.0-rc10")]
+[assembly: AssemblyVersion("1.24.0.4")]
+[assembly: AssemblyFileVersion("1.24.0.4")]
+[assembly: AssemblyInformationalVersion("1.24.0-rc4")]
 
 internal static class Desktop {
     const string Name = "지적도 및 대지 생성";

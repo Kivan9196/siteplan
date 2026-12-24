@@ -202,6 +202,8 @@ def _outside(writer, tris, ground):
 
 def draw(writer, data, result, ground, *, outside=True):
     """Add plan layers to a Rhino site writer. Keep the original terrain intact."""
+    if data.get('scene_mode') == 'geometry':
+        ground = None
     if outside:
         _outside(writer,data['grading']['outside'],ground)
     for key,layer in LAYERS.items():

@@ -9,7 +9,7 @@
   범위 조회: /ms/map/query/index.do?method=findByCode&code=<번호>  (로그인 없이, EPSG:5179)
 
 신청·내려받기는 로그인이 필요하다. 도구 전용 크롬 창(프로필은 Windows 사용자별로 격리)을 원격 조종해
-사용자의 로그인 상태를 쓴다. 선택한 경우에만 생년월일·사용 목적을 채운다. 동의와 제출은 직접 한다.
+사용자의 로그인 상태를 쓴다. 선택한 경우에만 생년월일·사용 목적을 채운다. 별도 승인한 수치지도만 동일한 준수사항을 확인하고 제출한다.
 """
 import json, math, os, time, urllib.request, subprocess
 
@@ -63,12 +63,23 @@ def codes_for(bbox_ll, scale=1000):
     return out
 
 
+class PlatformOffline(RuntimeError):
+    pass
+
+
+class LoginInterrupted(RuntimeError):
+    """Login tab lost before any application was opened."""
+
+
 def lookup(code):
     """공개 색인 조회. [{'scale','code','name','left','bottom','right','top'}] (EPSG:5179)"""
     url = f'{BASE}/ms/map/query/index.do?method=findByCode&code={code}'
     with urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': 'jijeokdo'}),
                                 timeout=30) as r:
-        items = json.loads(r.read().decode('utf-8', 'replace')).get('items', [])
+        body=r.read().decode('utf-8', 'replace')
+        if '/popup_default.png' in body:
+            raise PlatformOffline('국토정보플랫폼 점검 중')
+        items = json.loads(body).get('items', [])
     return [i for i in items if i.get('code') == code]
 
 
@@ -139,38 +150,104 @@ def open_browser(url=BASE+'/mn/mainPage.do',*,show=False):
     return False
 
 
-def _tab():
+_confirmed_page = None
+
+
+def _connect(page, *, checking=False):
     from .shot3d import _Tab
-    pages=_pages()
+    tab = _Tab(page['webSocketDebuggerUrl'])
+    try:
+        if checking:
+            tab.ws.settimeout(10)
+        if tab.js('location.origin') != BASE:
+            raise ValueError('국토정보플랫폼 주소를 확인하세요.')
+        return tab
+    except Exception:
+        tab.ws.close()
+        raise
+
+
+def _tab():
+    global _confirmed_page
+    confirmed, _confirmed_page = _confirmed_page, None
+    pages = _pages()
     if not pages:
         raise ValueError('전용 브라우저에서 국토정보플랫폼을 열어 주세요.')
-    tab=_Tab(pages[0]['webSocketDebuggerUrl'])
-    if tab.js('location.origin')!=BASE:
-        tab.ws.close()
-        raise ValueError('국토정보플랫폼 주소를 확인하세요.')
-    return tab
+    if confirmed is not None:
+        # Never navigate a different tab if the authenticated tab has gone away.
+        for page in pages:
+            if page['webSocketDebuggerUrl'] == confirmed:
+                return _connect(page)
+        raise ValueError('로그인을 확인한 전용 탭이 닫혔습니다.')
+    return _connect(pages[0])
 
 
 def logged_in():
-    t=_tab()
-    try:
-        return bool(t.js("location.origin==='https://map.ngii.go.kr' && fetch('/mn/loginCheck.do',{method:'POST'}).then(r=>r.json()).then(j=>j.isLogin===true)"))
-    finally:
-        t.ws.close()
+    """Use the portal's own session check, including after a login popup redirects."""
+    global _confirmed_page
+    _confirmed_page = None
+    offline = False
+    checked = False
+    for page in _pages():
+        try:
+            t = _connect(page, checking=True)
+            try:
+                if t.js("!!document.querySelector('img[src*=popup_default]')"):
+                    offline = True
+                    continue
+                active = t.js("""location.origin==='https://map.ngii.go.kr' &&
+                    fetch('/mn/loginCheck.do',{method:'POST',cache:'no-store',
+                        credentials:'same-origin',signal:AbortSignal.timeout(7000)})
+                    .then(r=>r.ok ? r.json() : null).then(j=>j?.isLogin===true)""")
+                if active is True:
+                    _confirmed_page = page['webSocketDebuggerUrl']
+                    return True
+                checked = True
+            finally:
+                t.ws.close()
+        except Exception:
+            # The popup can navigate or close while we inspect it.
+            continue
+    if offline and not checked:
+        raise PlatformOffline('국토정보플랫폼 점검 중')
+    if not checked:
+        raise ValueError('전용 탭에서 로그인 상태를 읽을 수 없습니다.')
+    return False
 
 
 def request(sheets, download_dir, form=None, kind='v1', log=print, wait=600):
     """도엽들을 신청한다. sheets: lookup 결과 목록.
     kind v1 = 수치지도 V1.0(DXF) — 도구가 바로 읽는다. 신청서가 뜨면 form(생년월일·사용목적)이 있을 때만
-    채운다. 동의와 제출은 브라우저에서 사용자가 직접 한다.
+    채운다. 미승인 신청은 브라우저에서 직접 제출한다.
     돌려주는 것: 'downloaded' (바로 내려옴) | 'requested' (준비되면 신청내역에서) | 'cancelled' | 'timeout'"""
-    T = _tab()
-    T.call('Page.navigate', url=BASE + '/pd/ctlsSvc/ctlsSvc.do')
-    time.sleep(4)
-    if T.js('location.origin')!=BASE:
-        raise ValueError('국토정보플랫폼 로그인 상태를 확인하세요.')
+    try:
+        T = _tab()
+    except Exception as exc:
+        raise LoginInterrupted('신청 전 전용 탭 연결이 끊겼습니다.') from exc
+    try:
+        return _request_in_tab(T,sheets,download_dir,form,kind,log,wait)
+    finally:
+        T.ws.close()
+
+
+def _request_in_tab(T,sheets,download_dir,form,kind,log,wait):
+    try:
+        T.call('Page.navigate', url=BASE + '/pd/ctlsSvc/ctlsSvc.do')
+        for _ in range(40):
+            time.sleep(.5)
+            try:
+                ready = T.js("""location.origin==='https://map.ngii.go.kr' &&
+                    location.pathname==='/pd/ctlsSvc/ctlsSvc.do' &&
+                    document.readyState!=='loading' && typeof downloadMapData==='function'""")
+            except RuntimeError:
+                continue  # execution context replaced by the redirect
+            if ready is True:
+                break
+        else:
+            raise LoginInterrupted('신청 화면이 준비되지 않았습니다.')
+    except Exception as exc:
+        raise LoginInterrupted('국토정보플랫폼 신청 화면을 열지 못했습니다.') from exc
     os.makedirs(download_dir, exist_ok=True)
-    T.call('Browser.setDownloadBehavior', behavior='allow', downloadPath=os.path.abspath(download_dir))
     tp = '0' if kind == 'v1' else '3'
     arr = [{'orderTp': tp, 'mapScale': str(s['scale']), 'mapKind': '0', 'mapNo': s['code'],
             'mapName': s['name'], 'mapHistoryNo': '0'} for s in sheets]
@@ -183,19 +260,20 @@ def request(sheets, download_dir, form=None, kind='v1', log=print, wait=600):
         window.__kv.args = {orderDownList: list, unityOrderNo: no, prcCode: prc}; if (window.fnCloseModal) fnCloseModal(); };
       var oa = window.alertMsg; window.alertMsg = function(m){ window.__kv.msg = m; return oa && oa.apply(this, arguments); };
     })()''')
+    if kind=='v1' and sheets and form and form.get('notice'):
+        T.js('''window.__kv.topo=true;
+        document.addEventListener('click',ev=>{
+          if(ev.isTrusted && ev.target.closest('#modalPopup.mapApplication.online'))
+              window.__kv.manual=true;
+        },true);''')
+    elif form:
+        form={k:v for k,v in form.items() if k!='notice'}
     T.js(f"downloadMapData('1', 'online', {json.dumps(arr, ensure_ascii=False)}); true")
     time.sleep(2)
+    sent=False
     if form and form.get('brthdy') and form.get('purpose'):
-        r = T.js(f'''(function(){{
-          if (location.origin!=="https://map.ngii.go.kr") return "cancelled";
-          var b = document.querySelector('input[name=onBrthdy]'); if (!b) return 'no form';
-          b.value = {json.dumps(form['brthdy'])};
-          var s = document.getElementById('onPurchsPurps');
-          var o = [...s.options].find(o => o.text.indexOf({json.dumps(form['purpose'])}) >= 0);
-          if (!o) return 'no purpose';
-          s.value = o.value; s.dispatchEvent(new Event('change', {{bubbles:true}}));
-          return 'ok'; }})()''')
-        log(f"  신청서 입력: {r} · 웹사이트에서 직접 검토·동의 후 다운로드를 눌러 주세요.")
+        from . import order_form
+        sent=order_form.apply(T,form,log)
     else:
         log("  국토정보플랫폼 창에서 신청서(생년월일·사용목적·동의)를 넣고 [다운로드]를 눌러 주십시오.")
     t0 = time.time()
@@ -211,11 +289,11 @@ def request(sheets, download_dir, form=None, kind='v1', log=print, wait=600):
             return st
         msg = T.js('window.__kv && window.__kv.msg')
         if msg:
-            log(f"  플랫폼 메시지: {msg}")
-            return 'cancelled'
+            log('  국토정보플랫폼 안내가 있습니다. 전용 창을 확인하세요.')
+            return 'requested' if sent else 'cancelled'
         if not T.js("[...document.querySelectorAll('.popup')].some(e=>e.offsetParent!==null)"):
-            return 'cancelled'
-    return 'timeout'
+            return 'requested' if sent else 'cancelled'
+    return 'requested' if sent else 'timeout'
 
 
 DL = 'https://nlippd.ngii.go.kr/nlippd/pd/innorix'

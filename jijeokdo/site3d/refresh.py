@@ -198,6 +198,12 @@ def preview(src,dest,mode,radius=None,locks=(),reuse=False,*,allow_network=True)
     if mode not in MODES or not spec.get('sites') or 'bounds' not in spec:
         raise ValueError('대지 경계가 포함된 원본 input.json이 필요합니다.')
     old=read(src/'model.json')
+    from . import city_detail
+    if city_detail.attached(old):
+        raise ValueError('갱신 시 상세 자료의 기준이 바뀔 수 있습니다. 도시 상세를 끈 사본에서 갱신 후 다시 연결하세요.')
+    if (mode!='buildings' and old.get('scene_mode')=='projection' and
+            (old.get('scene') or {}).get('orthoSHA256')):
+        raise ValueError('정사영상이 있는 사본입니다. 입체 모델링 사본에서 도로·반경을 갱신한 뒤 원본 정사영상을 다시 선택하세요.')
     if spec['center']!=old['origin'][:2] or spec.get('radius')!=old.get('radius'):
         raise ValueError('입력과 저장 모델의 위치가 다릅니다.')
     if mode=='expand':
@@ -228,8 +234,16 @@ def preview(src,dest,mode,radius=None,locks=(),reuse=False,*,allow_network=True)
             p=(src if mode=='buildings' else work)/asset
             if p.is_file() and asset!='input.json':
                 shutil.copyfile(p,stage/asset)
-    history.store(stage,'model.json',out)
-    history.store(stage,'input.json',spec)
+    if mode!='buildings' and old.get('scene_mode') in ('projection','geometry'):
+        from .scene import prepare
+        prepare(stage,out,spec,old['scene_mode'])
+    else:
+        history.store(stage,'model.json',out)
+        history.store(stage,'input.json',spec)
+    if city_detail.active(old):
+        from types import SimpleNamespace
+        out.pop('cityDetail',None)
+        city_detail.prepare(stage,out,spec,SimpleNamespace(city_detail=True))
     if hashes(src)!=before or lock!=corrections.lock_fingerprint(project):
         raise ValueError('조회 중 원본이나 도로 보정 자료가 변경되었습니다.')
     if key!=query_key(src,mode,radius,locks):

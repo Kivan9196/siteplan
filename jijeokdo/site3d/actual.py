@@ -367,7 +367,16 @@ def replay(args):
                 hashes[name] = history.file_hash(stage/name)
         _verify_source(old,hashes)
         footprints, addresses = _outlines(args, spec, stage)
+        from . import city_detail
+        protected=set(data.get('cityDetail',{}).get('specialIds',[]))
+        def locked_shape():
+            return [(i,b['id'],b['base'],b['height'],repr(b['loops']))
+                    for i,b in enumerate(data['buildings']) if b['id'] in protected]
+        original=locked_shape()
         changes = apply(data, args, footprints=footprints, addresses=addresses)
+        if original!=locked_shape():
+            raise ValueError('상세 자료가 연결된 건물의 위치나 높이가 바뀝니다. 도시 상세를 끈 사본에서 갱신 후 다시 지정하세요.')
+        city_detail.write_inventory(stage,data)
         if not any(row.get('applied') for row in changes.values()):
             raise ValueError('일치하는 자료가 없어 사본을 만들지 않았습니다.\n'+'\n'.join(describe(data)))
         spec.pop('costSettingsFingerprint',None)

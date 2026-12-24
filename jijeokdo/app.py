@@ -20,16 +20,17 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 
 from . import __version__, home, config_dir, assets_dir
-from . import actual_ui, preferences
+from . import actual_ui, preferences, scene_ui
 from .workspace_ui import Shell, card, strip, button, fold, MUTED, ACCENT
 from .site3d.extent import MAX_RADIUS
 from .site3d.elements import ELEMENTS, GROUPS, KEYS, LABELS, MARK_KEYS, expand
 
 APP = '지적도 및 대지 생성'
 NO_SITE = 3       # __main__.NO_SITE 와 같다. 경계가 아직 없다는 종료 코드
-NOT_LOGGED_IN = 4  # __main__.NOT_LOGGED_IN 과 같다. 국토정보플랫폼 로그인 전
+TOPO_INCOMPLETE = 4
 SCALE_AUTO = '자동'
-SB_AUTO = '자동 — 주소로 찾기'
+SB_AUTO = '자동 · 토지이음'
+SB_TYPES = {'일반 아파트':'아파트','연립주택':'연립주택','다세대주택':'다세대주택'}
 
 
 def cfg_mtime():
@@ -74,14 +75,8 @@ def _num(v):
 
 
 def default_setback():
-    """설정 파일의 기본값. 화면이 값을 따로 들고 있지 않게 한다."""
-    try:
-        import yaml
-        with open(os.path.join(config_dir(), 'default.yaml'), encoding='utf-8') as f:
-            c = yaml.safe_load(f)['setback']
-        return str(c['road_m']), str(c['other_m'])
-    except Exception:
-        return '6', '3'
+    """A manual distance must come from the user, never a generic pair."""
+    return '', ''
 
 
 def memo_path():
@@ -254,6 +249,13 @@ def rhino_args(app):
     return ['--rhino'] if choice in (True, OUTPUT_FORMATS[0]) else []
 
 
+def detail_args(app, only):
+    from .site3d.cost_display import DETAIL_MODES
+    choice = app.detail_mode.get() if hasattr(app, 'detail_mode') else DETAIL_MODES['balanced']
+    requested = next((key for key,label in DETAIL_MODES.items() if label == choice), 'balanced')
+    return ['--detail-mode', 'full' if only else requested]
+
+
 def building_glb_args(app):
     direct = getattr(app, 'vworld_buildings', None)
     if direct is not None and direct.get():
@@ -267,7 +269,7 @@ def _log_args(args):
     """Show the command structure without passing private option values to the log."""
     confidential = {'--address','--out','--worksdir','--pick','--work','--input','--folder',
                     '--output-root','--pnus','--parcel-center','--parcel-hash','--project',
-                    '--model','--skp','--ortho','--building-glb','--outlines','--dir'}
+                    '--model','--skp','--ortho','--city-assets','--building-glb','--outlines','--dir'}
     visible = []
     hiding = False
     for value in args:
@@ -358,11 +360,15 @@ class App(ttk.Frame):
         self.work_r.pack(side='left')
         ttk.Label(radius,text='m').pack(side='left',padx=(6,0))
         ttk.Label(inputs,text='100 ~ 5,000 m',style='Help.TLabel').grid(row=2,column=1,sticky='w',padx=(20,0))
+        self.auto_topo = tk.BooleanVar(value=True)
+        self.b_auto_topo = ttk.Checkbutton(form, variable=self.auto_topo,
+            text='수치지형도 자동 받기 · 자동 신청은 데이터 설정 → API · 로그인')
+        self.b_auto_topo.grid(row=4,column=0,sticky='w',pady=(10,0))
         self.open_sites = tk.BooleanVar(value=False)
         ttk.Checkbutton(form, variable=self.open_sites, text='CAD 작업본을 만들 때 토지이음과 브이월드 열기 · 지번 복사').grid(
-            row=4,column=0,sticky='w',pady=(10,0))
-        ttk.Separator(form).grid(row=5,column=0,sticky='ew',pady=14)
-        actions = strip(form, 6)
+            row=5,column=0,sticky='w',pady=(5,0))
+        ttk.Separator(form).grid(row=6,column=0,sticky='ew',pady=14)
+        actions = strip(form, 7)
         self.fast = button(actions, '필지 선택 → 지적도 + 3D', self.pick_lots, 'Action')
         self.b1 = button(actions, '작업본 만들고 CAD 열기', self.do_prepare)
         ttk.Label(actions,text='3D 반경은 지도에서 설정합니다.',style='Help.TLabel',
@@ -409,24 +415,28 @@ class App(ttk.Frame):
                   ).grid(row=2, column=1, sticky='w', padx=6)
 
         ttk.Label(f3, text='대지 안의 공지',style='Field.TLabel').grid(row=3, column=0, sticky='w', pady=(6, 0))
-        sb = ttk.Frame(f3)
-        sb.grid(row=3, column=1, sticky='w', padx=6, pady=(6, 0))
-        # 조례: 자동(주소로 찾기) / 등록된 지자체 중 하나 / 직접 입력. 고른 값이 그대로 도면에 간다.
-        self.sb_pick = ttk.Combobox(sb, state='readonly', width=15)
+        panel = ttk.Frame(f3)
+        panel.grid(row=3, column=1, sticky='w', padx=6, pady=(6, 0))
+        choices = ttk.Frame(panel)
+        choices.pack(anchor='w')
+        self.sb_pick = ttk.Combobox(choices, state='readonly', width=18)
         self.sb_pick.pack(side='left', padx=(0, 8))
         self.sb_pick.bind('<<ComboboxSelected>>', lambda e: self.show_sb())
-        ttk.Label(sb, text='도로변').pack(side='left')
+        self.sb_use = ttk.Combobox(choices, state='readonly', width=11, values=tuple(SB_TYPES))
+        self.sb_use.current(0)
+        self.sb_use.pack(side='left', padx=(0,8))
+        self.sb_use.bind('<<ComboboxSelected>>', lambda e:self.show_sb())
+        self._sb_preview = None
+        ttk.Button(choices, text='조례 목록·검색', command=self.ord_list).pack(side='left')
+        sb = ttk.Frame(panel)
+        sb.pack(anchor='w',pady=(5,2))
+        ttk.Label(sb, text='건축선').pack(side='left')
         self.sb_road = ttk.Entry(sb, width=4)
-        self.sb_road.insert(0, '6')
         self.sb_road.pack(side='left', padx=(4, 2))
-        ttk.Label(sb, text='m   인접대지').pack(side='left')
+        ttk.Label(sb, text='m      인접대지경계선').pack(side='left')
         self.sb_other = ttk.Entry(sb, width=4)
-        self.sb_other.insert(0, '3')
         self.sb_other.pack(side='left', padx=(4, 2))
         ttk.Label(sb, text='m').pack(side='left')
-        ttk.Button(sb, text='조례 목록·검색', command=self.ord_list).pack(side='left', padx=(6,0))
-        # 어느 조례가 적용되는지 도면을 만들기 전에 보여 준다(전에는 6/3 기본값만 보여서
-        # 등록한 조례와 연동이 안 되는 것처럼 보였다)
         self.sb_from = ttk.Label(f3, text='', style='Help.TLabel', justify='left',wraplength=526)
         self.sb_from.grid(row=4, column=1, sticky='w', padx=6)
 
@@ -479,12 +489,29 @@ class App(ttk.Frame):
         ttk.Label(f3, text='추가 자료',style='Field.TLabel').grid(row=8, column=0, sticky='w', pady=(6, 0))
         exr = ttk.Frame(f3)
         exr.grid(row=8, column=1, sticky='w', padx=6, pady=(6, 0))
-        self.ex_aerial = tk.BooleanVar(value=False)
-        self.ex_3d = tk.BooleanVar(value=False)
-        ttk.Checkbutton(exr, variable=self.ex_aerial,
-                        text='항공사진 추가').pack(side='left', padx=(0, 10))
-        ttk.Checkbutton(exr, variable=self.ex_3d,
-                        text='3D 조감 4방향  (약 3~4분 추가)').pack(side='left')
+        self.ex_compare = tk.BooleanVar(value=True)
+        self.ex_aerial = tk.BooleanVar(value=True)
+        self.ex_3d = tk.BooleanVar(value=True)
+        self.ex_photo = tk.BooleanVar(value=True)
+        self.ex_ole = tk.BooleanVar(value=True)
+        self.view_mode = tk.StringVar(value='동서남북')
+        def option(var,title,r,c,**kw):
+            box = ttk.Checkbutton(exr,variable=var,text=title,**kw)
+            box.grid(row=r,column=c,sticky='w',padx=(0,12),pady=3)
+            return box
+        option(self.ex_compare,'지적도 + 수치지형도 비교',0,0)
+        option(self.ex_ole,'사진 OLE 내장 · 원본 없이 열기',0,1)
+        photo = option(self.ex_photo,'항공사진 단독 추가',1,1)
+        option(self.ex_aerial,'항공사진 + 지적도 중첩',1,0,
+               command=lambda:photo.configure(state='normal' if self.ex_aerial.get() else 'disabled'))
+        views = ttk.Combobox(exr,textvariable=self.view_mode,width=16,state='readonly',
+                            values=('동서남북','대지 대각선','대지 정면'))
+        views.grid(row=2,column=1,sticky='w')
+        option(self.ex_3d,'브이월드 3D 조감 4방향',2,0,
+               command=lambda:views.configure(state='readonly' if self.ex_3d.get() else 'disabled'))
+        self.b_compare_auto = ttk.Checkbutton(exr,variable=self.auto_topo,
+            text='비교도에 빠진 수치지형도 자동 받기 · 01 설정과 연동')
+        self.b_compare_auto.grid(row=3,column=0,columnspan=2,sticky='w',pady=3)
 
         b = ttk.Frame(f3)
         b.grid(row=9, column=0,columnspan=2,sticky='w',pady=(16,0))
@@ -492,7 +519,7 @@ class App(ttk.Frame):
         self.b3.pack(side='left')
         self.b_out = ttk.Button(b, text='결과 폴더', command=self.open_out, state='disabled')
         # 그림을 DWG 안에 넣기 — 도면을 만들 때 GstarCAD 가 열려 있어 건너뛰었으면 닫고 누른다
-        self.b_embed = ttk.Button(b, text='DWG 그림 내장', command=self.do_embed, state='disabled')
+        self.b_embed = ttk.Button(b, text='외부 사진 내장 사본', command=self.do_embed, state='disabled')
         self.b_out.pack(side='left', padx=6)
         self.b_embed.pack(side='left', padx=(0, 6))
         ttk.Button(b, text='토지이음·브이월드', style='Quiet.TButton',command=self.do_sites).pack(side='left', padx=6)
@@ -522,22 +549,30 @@ class App(ttk.Frame):
         ttk.Checkbutton(top,text='평지로 생성',variable=self.flat3d).pack(side='left',padx=8)
         self.regional = tk.BooleanVar(value=True)
         ttk.Checkbutton(top,text='표고 부족 시 광역 지형',variable=self.regional).pack(side='left')
-        self.photo3d = tk.BooleanVar(value=False)
         self.ramps3d = tk.BooleanVar(value=True)
         options = strip(panel, 1, 6)
-        ttk.Checkbutton(options,text='항공사진 내장 (선택)',variable=self.photo3d).pack(side='left')
-        ttk.Checkbutton(options,text='보도·횡단보도 접속부 턱낮춤(추정)',variable=self.ramps3d).pack(side='left',padx=12)
+        ttk.Checkbutton(options,text='보도·횡단보도 접속부 턱낮춤(추정)',variable=self.ramps3d).pack(side='left')
         ttk.Separator(panel).grid(row=2,column=0,sticky='ew',pady=(9,12))
-        actions = strip(panel, 4, 14)
+        scene_ui.setup(self, work_dir)
+        self.scene_choice = scene_ui.SceneChoice(panel, self)
+        self.scene_choice.grid(row=3,column=0,sticky='ew',pady=(0,12))
+        actions = strip(panel, 5, 14)
         self.b4 = button(actions, '대지 모델링', self.do_model, 'Action')
+        self.b_replay_scene = button(actions,'기존 결과로 다시 만들기',self.do_replay_scene,'Soft')
         self.recent_model = button(actions,'최근 SKP 열기',lambda:self.do_model(True))
         button(actions,'모델 폴더',self.model_folder)
-        self.b_rhino_panel = button(actions,'Rhino 계획고·보정',lambda:self.do_rhino_panel(),'Soft')
-        tools = strip(panel,5,6)
+        self.scene_output = self.scene_input = None
+        self.b_scene_output = button(actions,'사본 폴더',
+                                     lambda:self._show(self.scene_output,'저장한 사본 폴더를 확인하세요.'),
+                                     state='disabled')
+        ttk.Label(panel, text='기존 결과는 model.json으로 사본을 만듭니다. 저장 후 직접 편집한 내용은 반영되지 않습니다.',
+                  style='Help.TLabel', wraplength=630).grid(row=6,column=0,sticky='w',pady=(6,0))
+        tools = strip(panel,7,9)
+        self.b_rhino_panel = button(tools,'Rhino 계획고·보정',lambda:self.do_rhino_panel(),'Soft')
         button(tools,'계획고 비교 · 단면 · 갱신 · 경량화',self.do_study,'Soft')
-        ttk.Label(tools,text='자료 신뢰도는 SketchUp 도시 조감 메뉴와 Rhino 보정 창에서 확인하세요.',style='Help.TLabel',wraplength=395).pack(side='left')
+        ttk.Label(tools,text='자료 신뢰도는 SketchUp 도시 조감 메뉴와 Rhino 보정 창에서 확인하세요.',style='Help.TLabel',wraplength=248).pack(side='left')
         self.extra_buildings = fold(page, 4, '주변 건물 상세', 'GLB 선택 · 브이월드 3D 미리보기 및 적용')
-        self._detail_panel(panel, 3)
+        self._detail_panel(panel, 4)
 
         actual_ui.panel(self,page,1)
         elements = card(page,2)
@@ -546,7 +581,7 @@ class App(ttk.Frame):
         correct = card(page,3)
         correct.columnconfigure(0,weight=1)
         self._auto_panel(correct,0)
-        photos = fold(page,5,'정사영상과 항공사진','기본 모델에 사진은 필요 없습니다. 원할 때만 최근 모델에 내장합니다.')
+        photos = fold(page,5,'이전 버전 영상 내장','새 모델은 위에서 영상 투영을 선택하고 기존 결과로 다시 만드세요.')
         photo_row = strip(photos,0)
         button(photo_row,'정사영상 폴더',self.photo_folder)
         button(photo_row,'국토원 신청',lambda:self.do_model(True,request=True))
@@ -669,6 +704,7 @@ class App(ttk.Frame):
             # 조례 선택: 기억한 것(자동 / 지자체 / 직접 입력). 없으면 자동.
             mode = m.get('sb_mode') or ('manual' if m.get('sb_manual') else 'auto')
             self.refresh_ord()
+            self.sb_use.set(next((k for k,v in SB_TYPES.items() if v==m.get('sb_use')),'일반 아파트'))
             if mode == 'manual':
                 self.sb_pick.set(SB_MANUAL)
                 r, o = (m['setback'].split(',') + [''])[:2] if m.get('setback') else default_setback()
@@ -804,6 +840,12 @@ class App(ttk.Frame):
         if before['actual']!=preferences.current()['actual']:
             self.reload_actual()
         if before['work']!=preferences.current()['work']:
+            if hasattr(self, 'scene_mode'):
+                scene_ui.set_images(self)
+                scene_ui.city_ui.reset(self)
+                self.scene_mode.set(scene_ui.load_mode(work_dir()))
+                self.scene_input = self.scene_output = None
+                self.b_scene_output.configure(state='disabled')
             self.out_dir=self.job_pick=self.new_pick=self.pending=self._rad_for=None
             self.pick.set('')
             for entry in (self.addr,self.name):
@@ -863,15 +905,44 @@ class App(ttk.Frame):
         self.run(['recommend', '--worksdir', work_dir(), '--pick', name], '추천 범위 계산 중…', job_pick=name)
 
     def log(self, line, tag=None):
+        if line.startswith('공지 확인 필요 · '):
+            self._sb_warning = True
+            self.shell.toggle_log(True)
+        if line.startswith(('공지 적용 · ','공지 확인 필요 · ')) and getattr(self,'_sb_job',None):
+            match = re.fullmatch(r'공지 적용 · ([0-9.]+)/([0-9.]+) m · (.+)', line)
+            result = match.groups() if match else ('','',line)
+            self._sb_preview = (self._sb_job,result)
+            self.show_sb()
+        if line.startswith('사진 OLE 내장'):
+            self._ole_saved = True
+        if line.startswith('사진 확인 필요'):
+            self._image_warning=True
+            self.shell.toggle_log(True)
+        if line.startswith('비교도 생략'):
+            self._compare_warning = True
+            self.shell.toggle_log(True)
+        if line.startswith('수치지형도 · '):
+            step = line.split(' · ',1)[1]
+            self.status.configure(text=step.split(' — ',1)[0])
+            if step.startswith('미완료'):
+                self._topo_warning = True
+            if step.startswith(('로그인','신청서','미완료')):
+                self.shell.toggle_log(True)
         self.text.configure(state='normal')
         self.text.insert('end', preferences.safe_message(line) + '\n', tag or ())
         self.text.see('end')
         self.text.configure(state='disabled')
+        if getattr(self,'scene_input',None) and line.startswith('대지 표현 사본 저장 위치 '):
+            candidate = Path(line.removeprefix('대지 표현 사본 저장 위치 ').strip())
+            if (candidate.parent == self.scene_input.parent and candidate != self.scene_input
+                    and candidate.is_dir() and (candidate/'model.json').is_file()):
+                self.scene_output = str(candidate)
+                self.b_scene_output.configure(state='normal')
         m = re.search(r'DWG 저장: (.+)$', line) or re.search(r'DXF 저장: (.+)$', line)
         if m:
             self.out_dir = os.path.dirname(m.group(1).strip())
             self.b_out.configure(state='normal')
-            self.b_embed.configure(state='normal')
+            self.b_embed.configure(state='disabled' if getattr(self,'_ole_saved',False) else 'normal')
         # 주소를 기억해 둔다 — 3단계 '자동' 조례 찾기에 쓴다. 작업 이름이 지번뿐이어도 된다.
         # prepare 의 '주소 확인: …  →' 와 build 의 '대표필지 … ·' (문구를 바꾸면 여기도)
         m = re.search(r'주소 확인: (.+?)\s+→', line)
@@ -913,6 +984,8 @@ class App(ttk.Frame):
             controls.append(self.b_rhino)
         if hasattr(self, 'b_rhino_panel'):
             controls.append(self.b_rhino_panel)
+        if hasattr(self, 'b_replay_scene'):
+            controls.append(self.b_replay_scene)
         if hasattr(self, 'b_field_report'):
             controls.append(self.b_field_report)
         for w in controls:
@@ -922,6 +995,8 @@ class App(ttk.Frame):
             if '--rhino-only' in rhino_args(self):
                 self.b_detail_cost.configure(state='disabled')
             self.fast.configure(state='disabled' if on else 'normal')
+            self.b_auto_topo.configure(state='disabled' if on else 'normal')
+            self.b_compare_auto.configure(state='disabled' if on else 'normal')
             self.shell.working(on)
 
     def _can_run(self):
@@ -934,8 +1009,23 @@ class App(ttk.Frame):
         if not self._can_run():
             return False
         from .disclosure import authorize
+        auto = getattr(self, 'auto_topo', None)
+        if auto is not None and auto.get() and (args[0] in ('prepare','extend')
+                or (args[0]=='build' and '--compare-topo' in args and '--topo' not in args)
+                or (args[0]=='model' and '--parcel-center' in args and '--flat' not in args)):
+            args = [*args, '--auto-topo']
         if not authorize(self,args):
             return False
+        self._sb_warning = False
+        self._sb_job = None
+        if args[0]=='build' and '--setback-use' in args:
+            self._sb_job = (job_pick,work_mtime(job_pick or ""),self.sb_use.get())
+            self._sb_preview = None
+            self.show_sb()
+        self._topo_warning = False
+        self._compare_warning = False
+        self._image_warning = False
+        self._ole_saved = False
         self.job_pick = job_pick
         self._job_active = True
         self._job_sites = []
@@ -957,6 +1047,7 @@ class App(ttk.Frame):
         return started
 
     def done(self, code):
+        self.scene_input = None
         self.busy(False)
         if hasattr(self, 'shell'):
             if code not in (0,NO_SITE) and not self.runner.stopped:
@@ -967,16 +1058,33 @@ class App(ttk.Frame):
             self.log('중지했습니다', 'bad')
         elif code == NO_SITE:                # 실패가 아니라 아직 2단계 전
             self.log('경계를 그리기 전입니다 — 2단계에서 그리고 저장하면 추천이 나옵니다')
-        elif code == NOT_LOGGED_IN:          # 국토정보플랫폼 로그인 전
-            self.log('국토정보플랫폼 창에서 로그인한 뒤 [수치지형도 받기]를 다시 누르십시오')
+        elif code == TOPO_INCOMPLETE:
+            self.log('수치지형도 수신 상태를 위에서 확인하세요.', 'bad')
         else:
             self.log(('완료' if code == 0 else f'실패 (종료 코드 {code}) — 위 메시지를 보십시오'),
                      'good' if code == 0 else 'bad')
+        if code == 0 and not self.runner.stopped and getattr(self,'_topo_warning',False):
+            self.status.configure(text='수치지형도 확인 필요')
+            self.log('작업본 보존 · 위 기록을 확인하세요. 로그인 대기가 끝났다면 로그인 후 03 비교도를 만들거나 01 수치지형도 받기를 누르세요.', 'bad')
         # 1단계로 새로 만든 작업본을 3단계에서 바로 고른다. 안 그러면 앞 대지가
         # 골라진 채로 남아 [도면 만들기]가 엉뚱한 대지를 만든다.
-        if code == 0 and self.new_pick:
+        if code == 0 and not self.runner.stopped and getattr(self,'_compare_warning',False):
+            self.status.configure(text='도면 저장 · 비교도 생략')
+            if getattr(self,'_topo_warning',False):
+                self.log('비교도 생략 · 위 수신 기록을 확인하세요. 이미 접수한 건은 신청내역에서 확인하세요.', 'bad')
+            else:
+                self.log('비교도 생략 · 수치지형도 DXF와 범위, 01 자동 받기 설정을 확인하세요.', 'bad')
+        if code == 0 and not self.runner.stopped and getattr(self,'_image_warning',False):
+            self.status.configure(text='도면 저장 · 사진 확인 필요')
+            self.log('사진 수신·내장 결과를 위 기록에서 확인하세요.', 'bad')
+        if code==0 and not self.runner.stopped and getattr(self,'_sb_warning',False):
+            if not (self._compare_warning or self._image_warning or self._topo_warning):
+                self.status.configure(text='도면 저장 · 공지선 확인 필요')
+            self.log('공지선 생략 · 토지이음 기준과 주택 유형을 확인하고 필요하면 직접 입력하세요.','bad')
+        saved = self.new_pick and os.path.isfile(os.path.join(site_dir(self.new_pick),'작업본.dxf'))
+        if (code == 0 or saved) and self.new_pick:
             self.pick.set(self.new_pick)
-        if code == 0 and self.pending:       # 작업본을 몇 m 로 만들었는지 기억한다(넓히기 판단용)
+        if (code == 0 or saved) and self.pending:       # 작업본을 몇 m 로 만들었는지 기억한다(넓히기 판단용)
             save_memo(self.pending[0], work_r=self.pending[1])
         self.new_pick = self.pending = None
         self.job_pick = None
@@ -1267,8 +1375,8 @@ class App(ttk.Frame):
                 self.recent_model.configure(text='최근 3DM 열기' if only else '최근 SKP 열기')
             if hasattr(self,'auto_rule_widgets'):
                 self.refresh_auto_rules(self.pick.get().strip())
-            hint.configure(text='도로·블록은 별도 입체 레이어입니다. 기존 결과는 model.json을 선택하세요. 지원되는 Rhino에서 계획고·보정 창을 사용할 수 있습니다.' if only else
-                           '도로·블록은 별도 입체 태그입니다. 전개 면이 8만 개 미만이면 이동 중 화면 간소화를 자동 적용하지 않습니다.')
+            hint.configure(text='3DM만 저장하면 SketchUp을 실행하지 않습니다. 지원되는 Rhino에서 계획고·보정을 사용하세요.' if only else
+                           '표현 수준과 간소화는 SKP에 적용합니다. 전개 면이 8만 개 미만이면 자동 간소화를 건너뜁니다.')
         self.rhino.trace_add('write',output_changed)
         output_changed()
 
@@ -1386,6 +1494,22 @@ class App(ttk.Frame):
         if source:
             self.run(['field-report', '--input', source, '--reuse'], '전국 표본 검증 보고서 만드는 중…')
 
+    def do_replay_scene(self):
+        if not self._can_run():
+            return
+        folder = _model_folder(self)
+        if folder is None:
+            return
+        output = rhino_args(self)
+        args = ['replay-scene', '--folder', str(folder), *scene_ui.arguments(self), *output]
+        args.extend(detail_args(self, '--rhino-only' in output))
+        if '--rhino-only' not in output:
+            args.append('--fast-view' if self.fast_view.get() else '--no-fast-view')
+        if self.run(args, '기존 자료로 대지 표현을 바꾼 사본 생성 중…'):
+            self.scene_input = folder.resolve()
+            self.scene_output = None
+            self.b_scene_output.configure(state='disabled')
+
     def do_model(self, reopen=False, embed=False, request=False, estimate=False):
         only = '--rhino-only' in rhino_args(self)
         if only and estimate:
@@ -1416,11 +1540,7 @@ class App(ttk.Frame):
                 self.run(args,'고해상도 모델 사본 생성 및 재열기 검사 중…')
                 return
         else:
-            from .site3d.cost_display import DETAIL_MODES
-
-            choice = self.detail_mode.get() if hasattr(self, 'detail_mode') else DETAIL_MODES['balanced']
-            requested = next((key for key,label in DETAIL_MODES.items() if label == choice), 'balanced')
-            args.extend(['--detail-mode', 'full' if only else requested])
+            args.extend(detail_args(self, only))
             args.extend(building_glb_args(self))
             args.extend(actual_ui.arguments(self))
             if self.shape3d.get() == '원형 반경(m)':
@@ -1438,7 +1558,7 @@ class App(ttk.Frame):
             off = self.elements_off()
             if off:
                 args.extend(['--off', ','.join(off)])
-            args.append('--photo' if self.photo3d.get() else '--plain')
+            args.extend(scene_ui.arguments(self))
             if hasattr(self, 'auto_rule_vars'):
                 self.refresh_auto_rules(name)
             auto_rules = [key for key, var in getattr(self, 'auto_rule_vars', {}).items() if var.get()]
@@ -1460,21 +1580,24 @@ class App(ttk.Frame):
         if not name:
             messagebox.showwarning(APP, '작업본을 고르십시오. 없으면 1단계부터 하십시오.')
             return
-        try:
-            sb = f"{float(self.sb_road.get())},{float(self.sb_other.get())}"
-        except ValueError:
-            messagebox.showwarning(APP, '대지안의 공지는 숫자로 적으십시오. 예: 3 / 3')
-            return
-        args = ['build', '--worksdir', work_dir(), '--pick', name]
+        from . import ordinance
+        args = ['build','--worksdir',work_dir(),'--pick',name]
         sel = self.sb_pick.get() or SB_AUTO
         key = self._label_key(sel)
-        if sel == SB_MANUAL:                 # 조례 표에 없거나 일부러 다르게 줄 때
-            args += ['--setback', sb]
+        sb, use = '', SB_TYPES[self.sb_use.get()]
+        if sel == SB_MANUAL:
+            try:
+                sb = ','.join(map(str,ordinance.distances([self.sb_road.get(),self.sb_other.get()])))
+            except ValueError:
+                messagebox.showwarning(APP,'건축선과 인접대지경계선 거리를 0 이상 숫자로 모두 입력하세요.')
+                return
+            args += ['--setback',sb]
             sb_mode = 'manual'
-        elif key:                            # 목록에서 고른 지자체 — 주소와 상관없이 이 조례
-            args += ['--ordinance', key]
-            sb_mode = 'pick:' + key
+        elif key:
+            args += ['--ordinance',key]
+            sb_mode = 'pick:'+key
         else:
+            args += ['--setback-use',use]
             sb_mode = 'auto'
         if self.project.get().strip():
             args += ['--project', self.project.get().strip()]
@@ -1503,11 +1626,20 @@ class App(ttk.Frame):
         if mode in ('all', 'each') and self.each_pick.get() not in ('', SCALE_AUTO):
             each = int(self.each_pick.get().split('/')[1])       # 개별 도곽 축척 고정
             args += ['--scale-each', str(each)]
+        if self.ex_compare.get():
+            args.append('--compare-topo')
         args += ['--aerial' if self.ex_aerial.get() else '--no-aerial']
         args += ['--shot3d' if self.ex_3d.get() else '--no-shot3d']
+        if self.ex_aerial.get() and self.ex_photo.get():
+            args.append('--aerial-sheet')
+        if self.ex_3d.get():
+            args += ['--view-direction',{'동서남북':'compass','대지 대각선':'diagonal',
+                                         '대지 정면':'cardinal'}[self.view_mode.get()]]
+        if not self.ex_ole.get():
+            args.append('--no-embed')
         drop = tuple(k for k, v in (('radius', rad), ('scale', scale), ('each', each)) if not v)
         if self.run(args, '도면을 만드는 중…', job_pick=name):
-            save_memo(name, drop=drop, setback=sb, sb_mode=sb_mode, sheets=mode, each=each,
+            save_memo(name, drop=drop, setback=sb, sb_use=use, sb_mode=sb_mode, sheets=mode, each=each,
                       project=self.project.get().strip(), radius=rad, scale=scale)
 
     def offer_migrate(self):
@@ -1567,29 +1699,31 @@ class App(ttk.Frame):
         """고른 조례에 따라 공지 칸과 '어디서 온 값인지'를 맞춘다."""
         from . import ordinance
         sel = self.sb_pick.get() or SB_AUTO
-        dr, do = default_setback()
+        self.sb_use.configure(state='readonly' if sel==SB_AUTO else 'disabled')
         if sel == SB_MANUAL:
-            for ent in (self.sb_road, self.sb_other):
+            for ent in (self.sb_road,self.sb_other):
                 ent.configure(state='normal')
-            self.sb_from.configure(text='직접 넣은 값을 쓴다. 조례 표는 보지 않는다.')
+            self.sb_from.configure(text='직접 입력한 두 거리를 적용합니다.')
             return
-        key = self._label_key(sel) if sel != SB_AUTO else ordinance.match_key(self._site_addr())
-        r = self._ord.get(key) if key else None
-        if r and r.get('건축선') is not None:
-            self._set_sb(r['건축선'], r['인접대지경계선'], editable=False)
-            how = '목록에서 고름' if sel != SB_AUTO else f"주소 '{self._site_addr()}' 에서 찾음"
-            self.sb_from.configure(text=(
-                f"→ {key} 조례 · 공동주택 · {how}"
-                + (f" · 기준일 {r['기준일']}" if r.get('기준일') else '')
-                + (f"\n   용도지역 건폐율/용적률: {r['용도지역']}" if r.get('용도지역') else '')))
-        else:
-            self._set_sb(dr, do, editable=False)
-            if sel == SB_AUTO:
-                self.sb_from.configure(text=(
-                    f"→ 이 주소에 맞는 조례가 없다 — 설정 기본값 {dr}/{do} m (확인 필요).\n"
-                    '   도면을 만들 때 대표필지 주소로 한 번 더 찾는다. [조례 목록·검색]에서 고르거나 등록한다.'))
+        if sel == SB_AUTO:
+            name = self.pick.get().strip()
+            token = (name,work_mtime(name),self.sb_use.get())
+            if self._sb_preview and self._sb_preview[0]==token:
+                road,other,note = self._sb_preview[1]
             else:
-                self.sb_from.configure(text=f'→ {key} 에 대지안의 공지가 등록돼 있지 않다 — 설정 기본값 {dr}/{do} m')
+                road,other = '', ''
+                note = '도면을 만들 때 토지이음 별표에서 확인합니다. 단일 주거지역 일반 기준이며 특례는 직접 입력하세요.'
+            self._set_sb(road,other,editable=False)
+            self.sb_from.configure(text=note)
+            return
+        key = self._label_key(sel)
+        r = self._ord.get(key) or {}
+        if r.get('건축선') is None or r.get('인접대지경계선') is None:
+            self._set_sb('','',editable=False)
+            self.sb_from.configure(text='등록된 공지 거리 없음 · 공지선 생략')
+            return
+        self._set_sb(r['건축선'],r['인접대지경계선'],editable=False)
+        self.sb_from.configure(text=f"{key} · 공동주택 등록값 · {r.get('기준일','')} {r.get('근거','')}")
 
     def ord_list(self):
         """등록된 조례 목록. 검색하고 골라 쓰거나 새로 등록한다."""
@@ -1729,7 +1863,7 @@ class App(ttk.Frame):
             messagebox.showwarning(APP, '먼저 [③ 도면 만들기]를 하십시오.')
             return
         if not messagebox.askokcancel(APP,
-                '모든 GstarCAD 창을 닫고 그림 내장 사본을 만들까요?\n\n'
+                '외부 참조로 만든 도면에만 필요합니다. 모든 GstarCAD 창을 닫은 후 사본을 만들까요?\n\n'
                 '가장 최근 DXF에서 별도 DWG를 만듭니다. 기존 DWG의 수동 편집은 반영되지 않습니다.\n'
                 'PowerShell로 GstarCAD를 실행하며 그림으로 클립보드를 덮어씁니다. '
                 '클립보드 기록이나 기기 간 동기화에 그림이 남을 수 있습니다.\n\n'
@@ -1808,7 +1942,7 @@ def main():
     preferences.start()
     root = tk.Tk()
     _set_icon(root)
-    root.title(APP)
+    root.title(f'{APP}  v{__version__}')
     root.geometry(f'{min(926,root.winfo_screenwidth()-30)}x{min(853,root.winfo_screenheight()-90)}')
     root.minsize(760, min(590,root.winfo_screenheight()-90))
     ui=build_window(root)

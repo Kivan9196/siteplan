@@ -38,11 +38,13 @@ def _triangle(a,b,c):
 
 def _expected_paint(data):
     """Project each m polygon into Rhino's upward-facing mm triangle fan."""
+    from .bodies import surface_batches
     expected = Counter()
     street = data.get('streets',{})
     for role in ah.PAINT:
-        for color,polys in street.get(role,{}).items():
+        for color in street.get(role,{}):
             rgb = _PAINT[color]
+            polys = (p for _,batch in surface_batches(data,role,color) for p in batch)
             for poly in polys:
                 for b,c in zip(poly[1:],poly[2:]):
                     a = poly[0]
@@ -113,6 +115,13 @@ def _proof(path,data,source=None):
             protected.update(g.Encode()['data'].encode())
     if _expected_paint(data)!=paint:
         raise ValueError('저장한 Rhino 노면표시와 입력의 좌표·방향·색상 또는 수량이 다릅니다.')
+    if data.get('scene_mode') == 'projection':
+        # Ground marks are baked exactly once. Their source duplicates can
+        # still be removed and restored without changing a single pixel.
+        # Check the remaining solid marks above, then count source changes.
+        if doc.Strings.GetValue('siteplan','sceneMode') != 'projection':
+            raise ValueError('Rhino 투영 지형 표현 방식이 변경되었습니다.')
+        paint = _expected_paint({**data,'scene_mode':'legacy'})
     return dict(objects=protected.hexdigest(),layers=ah.fingerprint(layers),
                 materials=ah.fingerprint(materials),origin=origin,
                 grade=doc.Strings.GetValue('siteplan','grade'),
@@ -150,6 +159,8 @@ def _staged_output(stage):
 
 
 def _finish(folder,history):
+    from . import city_detail
+    city_detail.write_inventory(folder,json.loads((folder/'model.json').read_bytes()))
     history['rhinoVersion'] = version = rhino_versions.archive(folder/MODEL)
     history['fileHashes'] = {**_inputs(folder), MODEL:ah.file_hash(folder/MODEL)}
     ah.store(folder,HISTORY,history)

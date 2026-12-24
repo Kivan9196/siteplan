@@ -2,6 +2,7 @@
 from collections import Counter
 import json
 import hashlib
+from pathlib import Path
 import uuid
 
 import numpy as np
@@ -112,7 +113,14 @@ class Document:
         self.stats.update(objects=len(self.doc.Objects), layers=len(self.doc.Layers),
                           definitions=len(self.blocks), textures=len(self.textures))
         self.stats['format'] = version = rhino_versions.target()
-        if not self.doc.Write(str(output), version):
+        # openNURBS fills a new archive's revision history with the desktop
+        # account on its first write. A file-backed archive also serializes
+        # its absolute path. Start a blank history and serialize without a
+        # filename. Release the one temporary byte buffer before read-back.
+        self.doc.Revision = 1
+        options = rh.File3dmWriteOptions()
+        options.Version = version
+        if not Path(output).write_bytes(self.doc.ToByteArray(options)):
             raise ValueError(f'Rhino {version} 파일 저장 실패')
         validate(output, self.stats, self.textures)
         return dict(self.stats)
@@ -121,6 +129,8 @@ class Document:
 def validate(path, stats, textures):
     saved = rh.File3dm.Read(str(path))
     rhino_versions.check(saved, stats['format'])
+    if saved.CreatedBy or saved.LastEditedBy:
+        raise ValueError('Rhino 작성자 메타데이터 확인 실패')
     if 'grade' in stats:
         from .rhino_grade import OUTSIDE, LAYERS
         names = {layer.Name:layer.IsVisible for layer in saved.Layers}
@@ -136,6 +146,21 @@ def validate(path, stats, textures):
     if {f.Filename: hashlib.sha256(bytes(f.ToByteArray())).hexdigest()
             for f in saved.EmbeddedFiles} != textures:
         raise ValueError('Rhino 저장 후 내장 이미지 불일치')
+    scene = stats.get('sceneMode')
+    if scene:
+        from .bodies import GROUND, PALETTE
+        if saved.Strings.GetValue('siteplan','sceneMode') != scene:
+            raise ValueError('Rhino 재열기 후 대지 표현 방식 불일치')
+        if scene == 'geometry':
+            if textures or any(m.GetBitmapTexture() for m in saved.Materials):
+                raise ValueError('입체 모델에 불필요한 이미지 재질이 있습니다.')
+        else:
+            digest = saved.Strings.GetValue('siteplan','groundSHA256')
+            expected_images = dict(stats.get('facadeTextures',{}))
+            expected_images[f'siteplan_{digest[:20]}.png'] = digest
+            if textures != expected_images or len(saved.EmbeddedFiles) != len(expected_images):
+                raise ValueError('투영 지도 내장 검증 실패 · 3DM 형식과 원본 지도를 확인하세요.')
+            mapped = hashlib.sha256()
     counts = Counter()
     for item in saved.Objects:
         g, attr = item.Geometry, item.Attributes
@@ -152,6 +177,23 @@ def validate(path, stats, textures):
         if isinstance(g, rh.Extrusion) and not g.IsSolid:
             raise ValueError('Rhino 건물 솔리드 재열기 실패')
         if isinstance(g, rh.Mesh):
+            if scene == 'geometry' and len(g.TextureCoordinates):
+                raise ValueError('입체 모델에 불필요한 이미지 좌표가 있습니다.')
+            if scene and attr.GetUserString('siteplan.body') in GROUND:
+                counts['terrain'] += int(attr.GetUserString('siteplan.upperFaces'))
+                if (not 0 <= attr.MaterialIndex < len(saved.Materials) or
+                        attr.MaterialSource != rh.ObjectMaterialSource.MaterialFromObject):
+                    raise ValueError('Rhino 지형 재질 누락')
+                material = saved.Materials[attr.MaterialIndex]
+                if scene == 'geometry':
+                    expected = (*bytes.fromhex(PALETTE[attr.GetUserString('siteplan.body')]),255)
+                    if material.DiffuseColor != expected or attr.ObjectColor != expected:
+                        raise ValueError('Rhino 지형 종류별 재질 불일치')
+                else:
+                    texture = material.GetBitmapTexture()
+                    if not texture or not texture.Enabled or textures.get(texture.FileName) != digest:
+                        raise ValueError('투영 지도 내장 재질과 지형 메시 연결 누락')
+                    mapped.update(np.asarray(g.TextureCoordinates.ToFloatArray(),dtype='<f4').tobytes())
             if attr.GetUserString('siteplan.body'):
                 if not g.IsSolid or saved.Layers[attr.LayerIndex].Name!=attr.GetUserString('siteplan.body'):
                     raise ValueError('Rhino 재열기 후 입체 또는 분류 오류 · '+attr.Name)
@@ -160,6 +202,10 @@ def validate(path, stats, textures):
                 if len(g.TextureCoordinates) != len(g.Vertices):
                     raise ValueError('지형 이미지 좌표 재열기 실패')
             counts['triangles'] += len(g.Faces)
+    if scene and (not counts['terrain'] or counts['terrain'] != stats['terrain']):
+        raise ValueError('Rhino 지형 상단 면 수 불일치')
+    if scene == 'projection' and mapped.hexdigest() != stats['terrainUV']:
+        raise ValueError('Rhino 저장 후 지형 정점별 투영 좌표 불일치')
     for key in ('closedBodies', 'Extrusion', 'instances', 'Mesh', 'triangles', 'PolylineCurve', 'Point', 'TextDot'):
         if counts[key] != stats.get(key, 0):
             raise ValueError(f'Rhino 재열기 {key} 수량 불일치 · {counts[key]}/{stats.get(key, 0)}')

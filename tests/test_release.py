@@ -119,10 +119,12 @@ class ReleaseTests(unittest.TestCase):
             start.assert_not_called()
 
     def test_no_automatic_third_party_agreement(self):
-        tab=SimpleNamespace(call=lambda *a,**k:None)
+        tab=SimpleNamespace(call=lambda *a,**k:None,ws=SimpleNamespace(close=lambda:None))
         scripts=[]
         def evaluate(js):
             scripts.append(js)
+            if "typeof downloadMapData==='function'" in js:
+                return True
             return ngii.BASE if js=='location.origin' else None
         tab.js=evaluate
         with tempfile.TemporaryDirectory() as temp,patch.object(ngii,'_tab',return_value=tab),patch('time.sleep'):

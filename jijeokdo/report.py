@@ -14,6 +14,9 @@ def _mt(p):
 def build(out_dir, meta, cfg, r):
     shp = meta.get('shp', {})
     lat, lon = r['center']
+    sb = r.get('setback')
+    clearance = (f"건축선 {sb[0]}m / 인접대지경계선 {sb[1]}m · 공지선 안쪽 면적 {r['xr_area']:,.2f} m²"
+                 if sb and r.get('xr_area') is not None else '확인 필요 (공지선 생략)')
     rows = ''.join(
         f"<tr><td>{x['name']}</td><td>{x['deg']:+.3f}°</td><td>{x['w']:.1f} × {x['h']:.1f} m</td>"
         f"<td>{('1/' + str(x['scale'])) if x['scale'] else '안 들어감'}</td>"
@@ -56,7 +59,7 @@ code{{background:#f4f4f4;padding:1px 5px;border-radius:3px}}</style>
 <h2>2. 대지</h2>
 <table>
 <tr><th>대지 면적</th><td>{r['site_area']:,.1f} m²</td></tr>
-<tr><th>대지안의 공지</th><td>{r['xr_area']:,.2f} m² (도로변 {r.get('setback', ('?', '?'))[0]}m / 인접대지 {r.get('setback', ('?', '?'))[1]}m)</td></tr>
+<tr><th>대지안의 공지</th><td>{clearance}</td></tr>
 <tr><th>도곽 안 필지</th><td>{r['inside']['필지']}개 (대지 내부 {r['inside']['삭제']}개 삭제, {r['inside']['절단']}개 절단)</td></tr>
 <tr><th>도로 해치</th><td>덩어리 {r['inside']['도로덩어리']}개 · 구멍 {r['inside']['구멍']}개 · 해치 1개</td></tr>
 <tr><th>대지 위 계획시설</th><td>{r['inside']['계획시설']}개 — 해치하지 않고 선만</td></tr>

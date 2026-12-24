@@ -27,7 +27,7 @@
 설치 후 저장소 루트에서 명령 프롬프트를 열고 실행합니다. 자동 시험은 임시 프로필을 사용합니다.
 
 ```bat
-set "ENV_DIR=%LOCALAPPDATA%\지적도 및 대지 생성\source-119rc10"
+set "ENV_DIR=%LOCALAPPDATA%\지적도 및 대지 생성\source-124rc4"
 "%ENV_DIR%\python.exe" -B -X utf8 tools\check.py -v
 "%ENV_DIR%\python.exe" -B -X utf8 -m jijeokdo --help
 ```

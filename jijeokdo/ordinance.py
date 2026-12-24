@@ -3,13 +3,14 @@
 
 두 가지를 담는다.
   - 용도지역별 건폐율·용적률
-  - **대지안의 공지** (건축선 / 인접대지경계선). 건축조례라 API에 없고 건축물
-    용도별로 다르다. 이 프로젝트는 **공동주택**으로 고정이다.
+  - **대지안의 공지** (건축선 / 인접대지경계선). 자동은 토지이음 건축 조례 별표,
+    직접 선택은 사용자가 등록한 조례 표를 쓴다.
 
 지자체 이름은 줄임말도 맞춘다: '서울시'로 등록해도 주소의 '서울특별시'에 걸린다
 (2026-10-06 — 그 전에는 글자 그대로 들어 있어야만 맞아서 연동이 안 되는 것처럼 보였다).
 """
-import os, re, yaml
+import math, os, re, yaml
+from http.client import HTTPException
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 def _path():
@@ -95,6 +96,62 @@ def lookup_setback(addr, use='공동주택', path=None, force=None):
     out = dict(v)
     out['지자체'], out['용도'] = key, use
     return out
+
+
+def setback_lines(pair):
+    if pair is None:
+        return ['대지안의 공지 : 확인 필요 (공지선 생략)']
+    return [f'건축선으로부터 대지안의 공지 {pair[0]}m',
+            f'인접대지경계선으로부터 대지안의 공지 {pair[1]}m']
+
+
+def distances(values):
+    if len(values)!=2 or any(v is None or isinstance(v,bool) for v in values):
+        raise ValueError('두 거리를 모두 확인하세요.')
+    pair = tuple(float(v) for v in values)
+    if not all(math.isfinite(v) and v>=0 for v in pair):
+        raise ValueError('거리는 0 이상의 유한한 숫자로 입력하세요.')
+    return tuple(int(v) if v.is_integer() else v for v in pair)
+
+
+def resolve_setback(addr,pnu,site,data,*,use,force=None,manual=None,online=True):
+    """Return one sourced pair or no geometry. Never use generic configuration distances."""
+    from . import core,eum
+    if manual is not None:
+        parts = manual.split(',')
+        return distances(parts*2 if len(parts)==1 else parts), '직접 입력'
+    if force:
+        saved = lookup_setback(addr,force=force)
+        if saved:
+            return distances([saved.get('건축선'),saved.get('인접대지경계선')]),f'{force} 등록값 · 목록 선택'
+        return None,'선택한 조례에 공지 미등록'
+    if not online or not addr or not pnu:
+        return None,'대표필지 또는 토지이음 조회 정보 부족'
+    if any((r.get('PNU') or '')[:5]!=pnu[:5] for r,g in data['parcels']
+           if site.contains(g.representative_point())):
+        return None,'복수 관할 또는 필지 정보 부족'
+    from shapely.ops import unary_union
+    zones = {}
+    by_name = {v:k for k,v in core.ZONE_NAME.items()}
+    for record,geom in data.get('zones',[]):
+        if not geom.intersects(site):
+            continue
+        clipped = geom.intersection(site)
+        if clipped.area > 1:  # CAD square millimetres
+            zones.setdefault(by_name.get(core.zone_label(record)),[]).append(clipped)
+    if len(zones)!=1 or next(iter(zones)) not in eum.RESIDENTIAL:
+        return None,'복수 용도지역 또는 주거지역 단일 기준 확인 불가'
+    code, shapes = next(iter(zones.items()))
+    if site.difference(unary_union(shapes)).area > 1:
+        return None,'대지 전체의 용도지역 확인 필요'
+    try:
+        found = eum.fetch_setback(pnu,addr,code,use)
+    except (OSError,ValueError,HTTPException) as exc:
+        return None,f'토지이음 공지 조회 실패 ({type(exc).__name__})'
+    if not found:
+        return None,f'토지이음 {use} 별표 또는 적용 조건 확인 필요'
+    pair,source = found
+    return distances(pair),source
 
 
 def entries(use='공동주택', path=None):

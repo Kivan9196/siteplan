@@ -2,7 +2,7 @@
 """지적도 및 대지 생성 자동 생성 도구."""
 import os
 
-__version__ = "1.19.0-rc10"
+__version__ = "1.24.0-rc4"
 
 # 프로그램 폴더(이 패키지의 상위). 버전마다 바뀐다.
 PROG = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

@@ -1,6 +1,6 @@
 # 외부 구성요소 및 재배포 안내
 
-지적도 및 대지 생성 1.19.0-rc10  ·  2026-12-22
+지적도 및 대지 생성 1.24.0-rc4  ·  2026-12-24
 
 ## 이 배포본에 담긴 것
 
@@ -12,7 +12,7 @@
 
 버전, 내려받는 주소, 크기, SHA-256은 dependencies.json에 고정했습니다. Python은 Astral의 python-build-standalone Windows x64 빌드입니다. 설치 원본은 각 배포자와 파일 서버에서 사용자 PC로 직접 전달됩니다. 별도의 CPU용 빌드나 최신 버전으로 자동 대체하지 않습니다.
 
-아래 표시는 주 패키지의 식별자입니다. 세부 예외와 함께 들어 있는 구성요소는 원본 고지문을 우선하세요. 설치 뒤 개인 폴더의 source-119rc10 아래 현재 실행 환경에서 Python의 LICENSE.txt, Tcl/Tk의 license.terms, Lib/site-packages의 각 dist-info, 패키지 폴더의 LICENSE·COPYING·NOTICE·METADATA를 확인할 수 있습니다. 휠은 pip에서 해시 확인 후 설치하며 별도의 휠 캐시를 사용하지 않습니다.
+아래 표시는 주 패키지의 식별자입니다. 세부 예외와 함께 들어 있는 구성요소는 원본 고지문을 우선하세요. 설치 뒤 개인 폴더의 source-124rc4 아래 현재 실행 환경에서 Python의 LICENSE.txt, Tcl/Tk의 license.terms, Lib/site-packages의 각 dist-info, 패키지 폴더의 LICENSE·COPYING·NOTICE·METADATA를 확인할 수 있습니다. 휠은 pip에서 해시 확인 후 설치하며 별도의 휠 캐시를 사용하지 않습니다.
 
 - CPython  3.12.16  ·  PSF-2.0 + bundled components
   https://github.com/astral-sh/python-build-standalone/releases/tag/20261215

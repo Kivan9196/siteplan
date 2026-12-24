@@ -52,6 +52,20 @@ def settings_fingerprint(args, source, project, *, include_glb=True):
         'rules': sorted({value.strip() for value in (getattr(args, 'auto_rules', '') or '').split(',') if value.strip()}),
         'toggles': {key: bool(getattr(args, key, False)) for key in ('flat', 'regional', 'no_ramps', 'photo', 'ngii_ortho')},
     }
+    if getattr(args,'city_assets',None):
+        # An OBJ, wall photograph or measured bridge file can change in place.
+        return None
+    if getattr(args,'city_detail',False):
+        signature['cityDetail']=True
+    scene_mode = getattr(args, 'scene_mode', 'legacy')
+    if scene_mode in ('geometry','projection'):
+        signature['scene'] = scene_mode
+        if getattr(args, 'ortho', None):
+            from .scene import local_files
+            try:
+                signature['ortho'] = [_hash(path) for path in local_files(args.ortho)]
+            except (OSError, ValueError):
+                return None
     from . import actual
     if actual.inputs(args):
         try:

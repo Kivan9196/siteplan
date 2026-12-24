@@ -9,6 +9,8 @@ require_relative 'streets'
 require_relative 'cost_render'
 require_relative 'water_output'
 require_relative 'glb_buildings'
+require_relative 'landmarks'
+require_relative 'facade'
 
 module SitePlanSiteModel
   extend self
@@ -69,8 +71,7 @@ module SitePlanSiteModel
     end
     [parcels,roads].each { |obj| obj.layer.visible = false }
     ground.set_attribute('siteplan', 'supportId', 'ground') if data['supports']
-    texture = model.materials.add('필지도로_자체지도')
-    texture.texture = File.join(DIR,'ground.png')
+    texture = SitePlanBodies.ground_material(model,data,File.join(DIR,'ground.png'))
     SitePlanBodies.generate(model,data,File.join(DIR,'civil_bodies.jsonl'),texture)
     data['parcels'].each do |pnu,road,ring|
       item = group((road ? roads : parcels).entities,pnu)
@@ -103,6 +104,8 @@ module SitePlanSiteModel
       item
     end
     SitePlanGlbBuildings.generate(model,data['glbBuildings'],originals: originals,rows: data['buildings'])
+    SitePlanLandmarks.generate(model,data,originals)
+    SitePlanFacade.generate(model,data,originals,DIR) if data['facades']
     %w[06_등고선 07_표고점].each_with_index do |name,i|
       next if data['flat'] || !want?(data,'review')
       layer = model.layers.add(name)
@@ -236,12 +239,19 @@ module SitePlanSiteModel
     report = {radius_m: radius, site_area_m2: projected, walls: walls.length, roofs: roofs, address: data['address'], version: Sketchup.version, stage: stage, groups: groups.map(&:name),
               buildings: objects.size, solid: objects.count(&:manifold?), target: target&.name,
               height: target && target.bounds.depth.to_m, max_height_error_m: heights.max.to_f,
-              triangles: data['triangles'].size, civil: civil, uv_error_px: max_uv, texture: texture.texture.image_width,
+              triangles: data['triangles'].size, civil: civil, uv_error_px: max_uv, texture: texture ? texture.texture.image_width : 0,
               origin: model.get_attribute('siteplan','origin5186'), streets: JijeokStreets.faces(model)}
+    if civil[:terrainTexture]
+      report[:scene_mode] = data['scene_mode']
+      report[:terrainTexture] = civil[:terrainTexture]
+    end
     report[:water] = SitePlanWater.verify(model, data) if data['hydro']
     report[:supports] = verify_supports(model, data) if data['supports']
     glb = SitePlanGlbBuildings.verify(model,data['glbBuildings'],originals: objects,rows: data['buildings'])
     report[:glbBuildings] = glb if glb
+    report[:landmarks] = SitePlanLandmarks.verify(model,data,objects) if data['landmarks'] && !data['landmarks'].empty?
+    report[:facades] = SitePlanFacade.verify(model,data,objects) if data['facades']
+    report[:cityLod] = SitePlanForest.verify(model,data) if data.dig('cityDetail','enabled')
     report[:actualSources] = verify_actual(groups,objects,data) if data['realSources']
     report[:costGeometry] = SitePlanCost.count(model) if ENV['SITEPLAN_COST_VERIFY']=='1'
     if ENV['SITEPLAN_AUTO_VERIFY'] == '1'
@@ -257,8 +267,12 @@ module SitePlanSiteModel
       walls.empty? && roofs.zero? &&
       max_uv < 0.5 && report[:solid] == objects.size
     street = data['streets']
-    raise '도로 보도·노면표시 생성 실패' if street && ((%w[walk_rule walk_hd walk_edge].any? { |k| !street.fetch(k, []).empty? } != (report[:streets]['22'] > 0)) ||
-      (%w[mark_rule mark_hd].any? { |k| street[k].values.any? { |v| !v.empty? } } != (report[:streets]['23'] > 0)))
+    if data['scene_mode'] == 'projection'
+      SitePlanBodies.check_projected_streets(civil[:counts],report[:streets])
+    elsif street
+      raise '도로 보도·노면표시 생성 실패' if (%w[walk_rule walk_hd walk_edge].any? { |k| !street.fetch(k, []).empty? } != (report[:streets]['22'] > 0)) ||
+        (%w[mark_rule mark_hd].any? { |k| street[k].values.any? { |v| !v.empty? } } != (report[:streets]['23'] > 0))
+    end
     if street
       furniture = street['furniture']
       raise '가로등 생성 실패' unless furniture.fetch('lights',[]).size == report[:streets]['25']
@@ -330,7 +344,7 @@ module SitePlanSiteModel
     actual = deck ? deck.entities.grep(Sketchup::Group).map { |g| g.get_attribute('siteplan','supportId') }.compact.uniq : []
     raise '고가·교량 상판 지지면 ID 불일치' unless expected.sort == actual.sort
     lower = roots.find { |group| group.name.start_with?('27_') }
-    expected_lower = data.fetch('underpasses', []).map { |row| row['supportId'] }.compact.uniq
+    expected_lower = want?(data,'underpass') ? data.fetch('underpasses', []).map { |row| row['supportId'] }.compact.uniq : []
     actual_lower = lower ? lower.entities.grep(Sketchup::Group).map { |g| g.get_attribute('siteplan','supportId') }.compact.uniq : []
     raise '지하차도 지지면 ID 불일치' unless expected_lower.sort == actual_lower.sort
     {deck: actual.sort, underpass: actual_lower.sort}

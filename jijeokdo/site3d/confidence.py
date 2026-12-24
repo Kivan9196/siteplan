@@ -27,6 +27,8 @@ def civil(row, data):
         return 'derived' if row.get('role')=='mark_hd' else 'estimate'
     if layer==b.WALK:
         return 'estimate' if '폭원 규칙' in row['name'] else 'derived'
+    if layer in (b.PIER,b.PARAPET) or (layer==b.DECK and row.get('name')=='교량 상판 · 지정 두께'):
+        return 'derived'
     if layer in (b.FENCE,b.BUMP,b.MEDIAN):
         return 'derived'
     if layer==b.WATER:

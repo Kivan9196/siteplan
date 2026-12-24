@@ -80,4 +80,3 @@ class Discovery(TestCase):
         from jijeokdo import app
         with patch('jijeokdo.sketchup_versions.resolve',return_value=None):
             self.assertEqual(app.default_output(),app.OUTPUT_FORMATS[1])
-

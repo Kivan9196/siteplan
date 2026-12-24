@@ -12,7 +12,7 @@ set "JIJEOK_HOME="
 set "JIJEOK_WORK="
 if not defined LOCALAPPDATA goto failed
 set "BASE=%LOCALAPPDATA%\지적도 및 대지 생성"
-set "DEST=%BASE%\source-119rc10"
+set "DEST=%BASE%\source-124rc4"
 set "PY=%DEST%\python.exe"
 title 지적도 및 대지 생성
 if not exist "%PY%" goto install

@@ -61,7 +61,7 @@ def sections(lines):
             if restrictions:
                 extra = f' 외 {len(restrictions)-3}건 (보고서)' if len(restrictions) > 3 else ''
                 plan.append(('기타 규제', ' · '.join(restrictions[:3]) + extra))
-        elif key == '공지 기준':
+        elif key in ('공지 기준','대지안의 공지'):
             continue
         else:
             label = {'도시계획시설 저촉': '시설 저촉'}.get(key, key)
@@ -82,8 +82,11 @@ def sections(lines):
     offsets = [v.replace('으로부터 대지안의 공지', '') for k, v in rows
                if not k and '으로부터 대지안의 공지' in v]
     if offsets:
-        hint = ' (설정값)' if '기본값' in d.get('공지 기준', '') else ''
-        rules.append(('대지안의 공지', ' · '.join(offsets) + hint))
+        rules.append(('대지안의 공지', ' · '.join(offsets)))
+    elif d.get('대지안의 공지'):
+        rules.append(('대지안의 공지',d['대지안의 공지']))
+    if d.get('공지 기준'):
+        rules.append(('공지 기준',d['공지 기준']))
     if source:
         origin = source.split(', 조회')[0].split('(대지 안')[0].split('(조회 성공')[0].replace('국토교통부 토지이용계획 API', '국토부 토지이용계획')
         date = re.search(r'\d{4}-\d{2}-\d{2}', source)

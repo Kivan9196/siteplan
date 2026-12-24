@@ -9,7 +9,7 @@ from tkinter import ttk, messagebox
 from shapely import get_parts, STRtree
 from shapely.geometry import Point, box
 
-from . import parcel_run as parcels
+from . import parcel_run as parcels, scene_ui
 from .workspace_ui import ACCENT, BASE, LINE, PAPER
 from .site3d.extent import MAX_RADIUS
 from .site3d.elements import MARK_KEYS
@@ -78,6 +78,8 @@ class Picker(tk.Toplevel):
         self.go = ttk.Button(inputs,text='지적도 + 3D 생성',command=self.start,state='disabled',
                              style='Action.TButton',cursor='hand2')
         self.go.grid(row=1,column=3)
+        self.scene_choice = scene_ui.SceneChoice(foot, app, compact=True)
+        self.scene_choice.grid(sticky='ew', pady=(8,0))
         # A new parcel selection must never inherit consent from another project.
         from .site3d.auto_rules import RULES
         rules = ttk.Frame(foot)
@@ -241,7 +243,7 @@ class Picker(tk.Toplevel):
             self.go.configure(state='normal')
 
     def start(self):
-        from .app import building_glb_args, rhino_args, save_memo
+        from .app import building_glb_args, detail_args, rhino_args, save_memo
 
         app = self.app
         name = self.name.get().strip(' .')
@@ -259,13 +261,10 @@ class Picker(tk.Toplevel):
             args.append('--flat')
         elif app.regional.get():
             args.append('--regional')
-        args.append('--photo' if app.photo3d.get() else '--plain')
+        args.extend(scene_ui.arguments(app))
         output = rhino_args(app)
         only = '--rhino-only' in output
-        if hasattr(app,'detail_mode'):
-            from .site3d.cost_display import DETAIL_MODES
-            mode = next((key for key,label in DETAIL_MODES.items() if label == app.detail_mode.get()), 'balanced')
-            args.extend(['--detail-mode','full' if only else mode])
+        args.extend(detail_args(app,only))
         if not only and hasattr(app,'fast_view'):
             args.append('--fast-view' if app.fast_view.get() else '--no-fast-view')
         from .actual_ui import arguments

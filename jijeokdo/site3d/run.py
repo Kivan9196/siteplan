@@ -174,6 +174,9 @@ def _render(folder, data, spec, exe, template, verify=False, *, skp_only=False):
     body_path = folder/'civil_bodies.jsonl'
     try:
         write_plan(data,body_path)
+        if (data.get('cityDetail') or {}).get('enabled'):
+            from . import forest
+            forest.write_plan(data,folder)
         built = check(source,'built')
     finally:
         body_path.unlink(missing_ok=True)
@@ -190,6 +193,11 @@ def _render(folder, data, spec, exe, template, verify=False, *, skp_only=False):
     reopened = check(checked,'reopened')
     if built.get('civil') != reopened.get('civil'):
         raise ValueError('저장 후 도로·블록 또는 시설 입체 검사 불일치')
+    for key in ('landmarks','cityLod'):
+        if built.get(key)!=reopened.get(key):
+            raise ValueError('도시 상세 저장·재열기 불일치 · '+key)
+    if (built.get('facades') or {}).get('pixelHashes')!=(reopened.get('facades') or {}).get('pixelHashes'):
+        raise ValueError('건물 사진 저장·재열기 불일치')
     glb_output = _verify_building_glb(data,built,reopened)
     reopened['costTimes'] = dict(buildSeconds=round(build_seconds,3),reopenSeconds=round(time.monotonic()-started,3),pack=pack)
     if skp_only or reopened.get('costGeometry'):
@@ -511,6 +519,8 @@ def _building_glb_result(data, report):
 
 
 def execute(args, project, boundaries=None, meta=None, parcel_rows=None):
+    from . import scene
+    scene_mode = scene.mode_for(args)
     base = Path(project).resolve()/'대지모델링'
     rhino_only = getattr(args,'rhino_only',False)
     if not rhino_only:
@@ -548,6 +558,8 @@ def execute(args, project, boundaries=None, meta=None, parcel_rows=None):
         if rhino_only:
             from .. import rhino_versions
             spec.update(output=f'rhino{rhino_versions.target()}',detailMode='full',fastView=False,costSettingsFingerprint=None)
+        if scene_mode in scene.MODES:
+            spec['scene_mode'] = scene_mode
         from ..disclosure import credits
         credits(folder,model=True)
         (folder/'input.json').write_text(json.dumps(spec,ensure_ascii=False),encoding='utf8')
@@ -573,6 +585,8 @@ def execute(args, project, boundaries=None, meta=None, parcel_rows=None):
         from . import actual
         options = {'actual_args':args} if actual.inputs(args) else {}
         data = build(spec,site,parcel_rows,**options)
+        if scene_mode in scene.MODES:
+            scene.prepare(folder,data,spec,scene_mode,getattr(args,'ortho',None))
         if direct:
             glb = data['glbBuildings'] = _vworld_detail(data)
             spec['buildingGlb'] = dict(sourceType='vworld',sha256=glb.get('sha256'))
@@ -580,6 +594,8 @@ def execute(args, project, boundaries=None, meta=None, parcel_rows=None):
             auto_history.store(folder,'input.json',spec)
         elif glb_path:
             _prepare_building_glb(folder,data,spec,glb_path,getattr(args,'cost_settings_fingerprint',None))
+        from . import city_detail
+        city_detail.prepare(folder,data,spec,args)
         if rhino_only:
             from .rhino_export import direct_result
             print(f'Rhino {rhino_versions.target()} 전용 · 대지 데이터에서 직접 생성합니다.',flush=True)
@@ -615,6 +631,11 @@ def execute(args, project, boundaries=None, meta=None, parcel_rows=None):
                  '지적·건물 기준 브이월드. 표고 보간 및 건물 높이는 기획 검토용. 지붕과 입면 실측 자료 없음.',
                  '조감 전용 · 계획고와 절성토 미지원' if args.flat or data['regional'] else '④ 최근 SKP 열기에서 계획고와 개략 절성토 지원',
                  'SketchUp '+report['version']+' 재열기 검증 완료']
+        if city_detail.active(data):
+            city_detail.write_inventory(folder,data)
+            lines.append(city_detail.describe(data))
+        if scene.describe(data):
+            lines.append(scene.describe(data))
         for line in _building_glb_result(data,report):
             print(line,flush=True)
             lines.append(line)
@@ -707,6 +728,12 @@ def execute(args, project, boundaries=None, meta=None, parcel_rows=None):
             (folder/'Rhino완료.txt').write_text('3DM · 도로·블록 분리 입체 모델\n'+'\n'.join(actual.describe(data)), encoding='utf-8-sig')
         else:
             alongside(args, result)
+    if spec.get('scene_mode') in scene.MODES:
+        if args.reopen and any(getattr(args,k,None) for k in ('ortho','photo','ngii_ortho','live_photo')):
+            raise ValueError('기존 모델의 표현을 유지합니다. 다른 영상은 표현 방식 사본으로 만드세요.')
+        if not args.no_view:
+            _open_live(exe,folder,result,spec,fast_view,plain=True)
+        return
     if getattr(args,'photo',False) or getattr(args,'ngii_ortho',False):
         from .ortho import receive
         args.ortho = receive(folder,spec,getattr(args,'ngii_ortho',False))
@@ -745,6 +772,8 @@ def rollback_auto(folder: Path, *, no_view=False, fast_view=None) -> Path:
     try:
         _copy_assets(old,new)
         auto_history.store(new,'model.json',data)
+        from . import city_detail
+        city_detail.write_inventory(new,data)
         report,proof = _render(new,data,spec,exe,template,verify=True)
         auto_verify.compare(history['baseline'],proof,0)
         report = _cost_mode(new,data,{**spec,'detailMode':spec.get('detailMode','full')},exe,template,report)

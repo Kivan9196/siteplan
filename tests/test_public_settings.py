@@ -157,4 +157,4 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(p.load()['3dm'],'6')
         self.assertEqual(Path(app.work_dir()),dest)
         self.assertEqual(ui.pick.get(),'')
-        self.assertFalse(ui.ex_3d.get())
+        self.assertTrue(ui.ex_3d.get() and ui.ex_aerial.get() and ui.ex_ole.get())

@@ -300,4 +300,6 @@ module SitePlanGlbBuildings
     # Remove the rounding noise of SketchUp's metre/inch round-trip at exact ties.
     (scaled.negative? ? scaled - 1e-8 : scaled + 1e-8).round
   end
+
+  public :populate, :geometry_digest, :bounds
 end
